@@ -1,0 +1,222 @@
+# sharkctl
+
+**Configure Attack Shark mice on Linux and macOS.** DPI stages, polling rate, lighting, sleep timers and battery — over raw HID feature reports. No vendor app, no Windows, no pip install.
+
+```bash
+sharkctl info      # model, battery, layout
+sharkui            # browser UI -> http://127.0.0.1:8765
+```
+
+![sharkui](docs/ui.png)
+
+The vendor's configurator (`AttackShark.exe`) is Windows-only. The mouse already works as a mouse on Linux and macOS — the kernel HID driver handles that. What's missing is the *configuration* channel, and that is what this project speaks. Settings are stored in the mouse's flash, so nothing has to keep running afterwards.
+
+---
+
+## Status — read this before installing
+
+This is an honest matrix. Nothing here claims a feature it cannot deliver.
+
+| Model | id | Read | Write DPI / polling | Notes |
+|---|---|---|---|---|
+| X3 / X6 | varies | ✅ | ✅ layout implemented | 52-byte report `0x04`, `dpi = (u16+1)*50` |
+| X11 / X11SE / X11PRO | `0x55` / `0x07` / `0xBE` | ✅ | ✅ layout implemented | 56-byte report `0x04`, slider-encoded DPI |
+| **Unknown ids (e.g. `0x10`)** | — | ✅ raw bytes | ❌ **refused by design** | model outside the documented protocol family |
+
+**A note on model `0x10`.** The development unit reports model id `0x10`, which is not in the documented protocol family. Its config blocks do not answer the `0xA0` handshake, so this tool stays **read-only** for it and prints why. Writing a guessed layout would silently scramble every stored DPI stage — a greyed-out control that explains itself beats a working-looking toggle that corrupts your settings. If you own a `0x10` unit that answers after a full charge, see [Adding a model](#adding-a-model) and send a capture.
+
+## Install
+
+Requires Python 3.9+. Nothing else.
+
+```bash
+git clone https://github.com/Xer0bit/sharkctl.git
+cd sharkctl
+./install.sh
+```
+
+The installer copies the modules to `~/.local/bin`, creates the `sharkctl` / `sharkui` commands, and on Linux installs a udev rule so the device is reachable without root:
+
+```bash
+sudo sh install.sh          # once, for the udev rule only
+```
+
+Verify without any hardware:
+
+```bash
+sharkctl selftest
+# 1. enumerate ..... ok
+# 2. battery ....... 87%  model 0x10
+# 3. polling block . [A0/01] 06 00 00 01 00 00 00 00 00
+# 4. dpi decode .... 1:800, 2:1600, 3:2400, 4:3200, 5:6400
+# SELFTEST PASS
+```
+
+## Usage
+
+### UI
+
+```bash
+sharkui                 # server + opens your browser
+sharkui --no-browser    # just serve
+SHARK_SIM=1 sharkui     # UI with a simulated mouse, no hardware
+```
+
+A single stdlib process serving one page on `127.0.0.1`. Same markup on both platforms — deliberately not Tk, because **macOS system Python ships without tkinter** and a config tool must open with zero installs.
+
+### CLI
+
+```bash
+sharkctl info                  # model id, battery, charging state, layout
+sharkctl battery               # one line, scriptable
+sharkctl monitor               # live decoded events
+sharkctl read                  # attempt every handshake, dump raw block bytes
+sharkctl diagnose              # devices, backends, interface table, attempt log
+sharkctl udev                  # print the Linux udev rule
+sharkctl web --port 9000       # browser UI, custom port
+sharkctl selftest              # simulator smoke test
+```
+
+`-d NODE` picks a device, `-w SECS` sets the listen window. Exit codes: `0` ok, `1` error, `2` no device — so scripts can branch on capability instead of guessing.
+
+## How it works
+
+The receiver enumerates as **`1d57:fa60`** (dongle) or **`1d57:fa61`** (cable) and exposes four HID interfaces. Only one carries the config channel:
+
+| Interface | Role |
+|---|---|
+| 0 | keyboard |
+| 1 | mouse |
+| **2** | **configuration** — FEATURE reports on usage page `0x0B` |
+| 3 | keyboard |
+
+### Finding the config interface
+
+Don't trust the collection's primary page — it is usually `0x01` (Generic Desktop) on every interface. Parse each `report_descriptor` and collect the usage pages that carry **FEATURE main items**:
+
+```python
+if typ == 0 and tag == 11:      # FEATURE
+    pages.add(current_usage_page)
+```
+
+Whichever node has `0x0B` in that set is the config channel.
+
+### Report sizes come from the descriptor
+
+`Report Count × Report Size` is the **payload** size, *excluding* the report ID byte. On this receiver:
+
+| Report | Payload | Wire bytes (`+id`) | Contents |
+|---|---|---|---|
+| `0x04` | 51 | 52 | DPI stages, colours, active stage |
+| `0x05` | 12 | 13 | lighting, sleep, debounce |
+| `0x06` | 8 | 9 | polling rate |
+| `0x0b` | 7 | 8 | info / version |
+| `0xa0` | 7 | 8 | read handshake |
+
+Pass `payload + 1` to the ioctl with `buf[0] = report_id`. One byte off returns `EPIPE` and looks like a dead device.
+
+### Packets
+
+Write block:
+
+```
+[id, total_len, 0x01, payload…, csum_hi, csum_lo, 0…]
+csum = sum(bytes[3 : n-1]) & 0xffff        # big-endian
+```
+
+Read block:
+
+```
+SET_FEATURE 0xA0  [a0 00 01 00 00 00 00 00]
+poll GET_FEATURE 0xA0   until byte1 == 0x01   (the device is ready)
+GET_FEATURE <id>        -> byte0 must equal <id>, and any(byte1..) must be true
+```
+
+That last condition matters: an all-zero or echoed reply is **not** a setting, it's a dead channel. Rejecting it is the difference between a tool that works and one that writes garbage.
+
+### Events
+
+Input report `0x03` on the usage-page-`0x0A` collection:
+
+```
+03 <model> <evt> <v0> <v1>
+
+evt 0x10  active DPI stage changed      v0 = stage 1..8
+evt 0x20  polling rate changed
+evt 0x40  battery heartbeat             v0: 1 on battery, 3 charging | v1: percent
+evt 0x50  write ack                     v0 == 0 means success
+evt 0x60  battery ticks
+evt 0x70  lighting mode changed
+evt 0x80  profile re-saved
+```
+
+Heartbeats are also the cheapest liveness proof: present means awake, silent means asleep or off.
+
+## Platform backends
+
+| Backend | Platform | Mechanism |
+|---|---|---|
+| `LinuxBackend` | Linux | `/dev/hidraw*` + `HIDIOCGFEATURE` / `HIDIOCSFEATURE` ioctls |
+| `MacBackend` | macOS | IOKit `IOHIDManager` / `IOHIDDeviceGetReport` / `IOHIDDeviceSetReport` via **ctypes** — zero dependencies |
+| `hid` module | macOS | hidapi, preferred when installed (also delivers input reports) |
+| `SimBackend` | any | `SHARK_SIM=1` — full UI and selftest with no hardware |
+
+All four sit behind one API, so the CLI and UI never branch on platform.
+
+### macOS
+
+1. `python3` from Xcode CLT, Homebrew or python.org. **Tk not required.**
+2. **System Settings → Privacy & Security → Input Monitoring** must include your terminal. Without it `IOHIDDeviceOpen` fails and the tool reports *no device* — a permission, not a bug.
+3. Optional: `python3 -m pip install hidapi`. IOKit handles feature reports; live *input* heartbeats need a run-loop callback that the pure-ctypes path doesn't set up, and hidapi provides them.
+4. `~/.local/bin` isn't on macOS's default `PATH` — add it in `~/.zshrc`.
+
+## Troubleshooting
+
+| Symptom | Cause |
+|---|---|
+| `permission denied` on `/dev/hidrawN` | udev rule missing — `sudo sh install.sh` |
+| Blocks all `no answer`, heartbeats present | device, not code: charge it, or the model id is undocumented |
+| Battery shows 1–10 % and nothing configures | several firmwares refuse config while nearly flat — charge fully first |
+| `no device` on macOS | Input Monitoring permission |
+| `EPIPE` on the first write, then success | normal: usbhid closes the control pipe after a failed transfer; the tool reopens and retries |
+| `read` seems to hang | a failed control transfer blocks ~5 s in the kernel; the probe is time-boxed to 12 s per block by design |
+
+Run `sharkctl diagnose` first — it prints the interface table, the selected node, heartbeat count and every handshake attempt with its reason.
+
+## Adding a model
+
+1. Charge to 100 %, keep the mouse awake, then capture raw blocks:
+   ```bash
+   sharkctl read
+   ```
+2. Change one setting at a time in the official Windows app (one DPI stage, then polling) and diff the bytes to find which field moved.
+3. Add it to `sharkcore.py`:
+   ```python
+   MODELS[0x10] = "your model"
+   MODEL_LAYOUT[0x10] = "x3"        # or "x11", or write a new layout function
+   LAYOUT_LEN["x3"] = <wire length from the descriptor>
+   ```
+4. Still silent? Capture the vendor app's traffic with usbmon + Wireshark (or `chrome://usb-internals` against a web configurator), then map the payload byte by byte.
+
+Only then should `MODEL_LAYOUT` gain an entry. A wrong DPI block corrupts every stage at once.
+
+## What this does not do
+
+- No firmware / DFU flashing — that is how a config tool becomes a paperweight.
+- No macro upload.
+- No writes to a model whose layout is unverified.
+- No telemetry, no network calls. The UI binds to `127.0.0.1` only.
+
+## Credits
+
+The protocol was reverse-engineered by others; this project applies it across platforms and refuses to guess beyond it:
+
+- [`AlternativeLua/attack-shark-x3-driver`](https://github.com/AlternativeLua/attack-shark-x3-driver) — X3 block layouts, handshake, event codes
+- [`MiguelSanzBr/attackshark-x11-linux`](https://github.com/MiguelSanzBr/attackshark-x11-linux) — X11 `docs/PROTOCOL.md`, the most detailed write-up
+- [`blak0p/attack-shark-linux`](https://github.com/blak0p/attack-shark-linux) — X6 dongle/cable ids, 56-byte config report
+
+No code or artwork from the vendor's application is included.
+
+## License
+
+MIT — see [LICENSE](LICENSE). Not affiliated with Attack Shark. Use at your own risk; the write path is gated for a reason.

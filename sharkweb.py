@@ -28,7 +28,11 @@ LOCK = threading.Lock()
 
 # ------------------------------------------------------------------ helpers
 def gather_state():
-    """Read the device. Cheap: one snapshot."""
+    """Read the device. Cached for 2 s: the snapshot waits for heartbeats, and
+    an uncached call took long enough to break readiness checks."""
+    now = time.time()
+    if STATE.get("cached") and now - STATE.get("cached_at", 0) < 2.0:
+        return STATE["cached"]
     out = {"platform": core.PLATFORM, "sim": core.sim_mode()}
     try:
         dev = core.find_device()
@@ -70,6 +74,8 @@ def gather_state():
         out.update({"device": None, "link": False, "battery": None,
                     "verdict": ("bad", "NO DEVICE", str(e))})
     STATE["last"] = out
+    STATE["cached"] = out
+    STATE["cached_at"] = time.time()
     return out
 
 
@@ -234,6 +240,8 @@ class Handler(BaseHTTPRequestHandler):
         path = self.path.split("?")[0]
         if path == "/":
             return self._send(200, PAGE, "text/html; charset=utf-8")
+        if path == "/api/ping":
+            return self._send(200, {"ok": True})
         if path == "/api/state":
             return self._send(200, gather_state())
         if path == "/api/config":

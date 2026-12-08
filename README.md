@@ -73,6 +73,7 @@ A single stdlib process serving one page on `127.0.0.1`. Same markup on both pla
 ### CLI
 
 ```bash
+sharkctl identify              # model id, layout, and how it was determined
 sharkctl info                  # model id, battery, charging state, layout
 sharkctl battery               # one line, scriptable
 sharkctl monitor               # live decoded events
@@ -104,6 +105,39 @@ readback : 1:400, 2:1200, 3:2600, 4:4800
 ```
 
 No ack means no claim of success — the command exits `1` and says `NO ACK (not applied)`. `backup`/`restore` round-trip raw bytes, so they work even on a model whose layout nobody has decoded: restore writes back exactly what the device gave you.
+
+## It identifies the mouse itself
+
+Nothing is hardcoded per model. `sharkctl identify` reads the **model id** from the
+device's input report (`03 <model> …`), checks the catalog (`models.json`), and if
+the model is unknown **probes the device**: it asks for report `0x04` at both
+candidate lengths and scores each reading on
+
+- the length byte the device itself reports — a mismatch is *disqualifying*, not a deduction
+- the 16-bit checksum over bytes 3–49
+- whether the decoded DPI stages are plausible (50–30000, 1–8 stages)
+- the X11 terminator byte `0x02`
+
+The interpretation that validates is used, and remembered in
+`~/.config/sharkctl/models.json`, so the next run needs no probing:
+
+```console
+$ sharkctl identify
+model id  : 0x10
+layout    : x3  (from probed)
+  x3   score 5/5  checksum ok; stages 800,1600,2400,3200,6400
+  x11  score 0/5  length byte 52 != 56
+learned   : saved to ~/.config/sharkctl/models.json
+```
+
+If nothing validates, the tool stays **read-only** and says so. A wrong DPI block
+overwrites every stage at once — proving the layout matters more than guessing it.
+
+### macOS
+
+See **[docs/MACOS.md](docs/MACOS.md)** for the full guide: Python setup, the
+**Input Monitoring** permission that will otherwise make the device invisible,
+optional `hidapi` for live events, and an macOS-specific troubleshooting table.
 
 ## How it works
 

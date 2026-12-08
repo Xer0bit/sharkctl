@@ -426,7 +426,9 @@ async function scan(force) {
       ? 'model 0x' + s.model.toString(16).padStart(2, '0') : '—';
     $('m-model').textContent = s.model != null
       ? '0x' + s.model.toString(16).padStart(2, '0') + ' — ' + (s.model_name || '') : '—';
-    $('m-layout').textContent = s.layout || 'unverified (read-only)';
+    $('m-layout').textContent = s.layout
+      ? s.layout + ' · ' + (s.layout_source || 'detected')
+      : 'unverified (read-only)';
 
     const b = s.battery;
     $('batt').textContent = b == null ? '—' : b + '%';
@@ -461,14 +463,31 @@ async function loadConfig() {
     $('ctl-warn').innerHTML = known ? '' :
       `<div class="callout warn"><div class="ico">!</div><div><b>Writes disabled</b>` +
       `Model 0x${c.model != null ? c.model.toString(16).padStart(2, '0') : '??'} has no ` +
-      `verified layout — sending guessed DPI bytes would overwrite every stage. ` +
-      `Use Advanced → raw write if you have a capture.</div></div>`;
+      `verified layout yet. <a href="#" onclick="detect();return false" ` +
+      `style="color:inherit;font-weight:600">Detect now</a> — the tool probes the ` +
+      `device and scores each candidate block layout; a wrong one would overwrite ` +
+      `every DPI stage.</div></div>`;
     if (c.stages && c.stages.length) {
       $('stages').value = c.stages.join(',');
       if (c.active) $('active').value = c.active;
     }
     if (c.polling) { $('pollnow').textContent = c.polling + ' Hz'; markPoll(c.polling); }
   } catch (e) { clog('config error: ' + e); }
+}
+
+async function detect() {
+  clog('probing the device for its block layout…', true);
+  try {
+    const r = await (await fetch('/api/identify', {method: 'POST', body: '{}'})).json();
+    if (r.error) return clog('detect failed: ' + r.error);
+    const sc = (r.detail && r.detail.scores) ? r.detail.scores : [];
+    clog(`model 0x${(r.model ?? 0).toString(16).padStart(2, '0')}  →  ` +
+         `layout ${r.layout || 'unknown'}  (${r.source})`);
+    for (const s of sc) clog(`  ${s[1]}  score ${s[0]}/5  ${(s[2] || []).join('; ')}`);
+    if (r.detail && r.detail.saved) clog('learned → ' + r.detail.saved);
+    if (!r.layout) clog('nothing validated — staying read-only. Charge the mouse and retry.');
+  } catch (e) { clog('detect error: ' + e); }
+  loadConfig();
 }
 
 /* ---- actions ---- */

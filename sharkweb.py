@@ -27,6 +27,34 @@ LOCK = threading.Lock()
 
 
 # ------------------------------------------------------------------ helpers
+
+_LAYOUT_CACHE = {}
+
+
+def layout_for(hid, model, probe=False, budget=6.0):
+    """Cached layout lookup.
+
+    probe=False is catalog-only and instant - /api/state must never block on a
+    device that may take 8 s per candidate layout to stay silent. The UI calls
+    POST /api/identify when it wants the tool to actually work it out.
+    """
+    if model is None:
+        return None, "no model id"
+    now = time.time()
+    hit = _LAYOUT_CACHE.get(model)
+    if hit and now - hit[2] < 300:
+        return hit[0], hit[1]
+    entry = core.load_catalog().get(f"0x{model:02x}") or {}
+    if entry.get("layout"):
+        _LAYOUT_CACHE[model] = (entry["layout"], "catalog", now)
+        return entry["layout"], "catalog"
+    if not probe:
+        return None, "unknown"
+    layout, source, _detail = core.resolve_layout(hid, model, budget=budget)
+    _LAYOUT_CACHE[model] = (layout, source, now)
+    return layout, source
+
+
 def gather_state():
     """Read the device. Cached for 2 s: the snapshot waits for heartbeats, and
     an uncached call took long enough to break readiness checks."""
@@ -41,10 +69,10 @@ def gather_state():
         hid = core.open_device(dev)
         try:
             snap = core.model_snapshot(hid, 5)
+            mid = snap["model"]
+            layout, lsource = layout_for(hid, mid)
         finally:
             hid.close()
-        mid = snap["model"]
-        layout = core.MODEL_LAYOUT.get(mid) if mid is not None else None
         out.update({
             "model": mid,
             "model_name": core.MODELS.get(mid, "unlisted") if mid is not None else None,
@@ -52,6 +80,7 @@ def gather_state():
             "charging": snap["charging"],
             "link": bool(snap["heartbeats"]),
             "layout": layout,
+            "layout_source": lsource,
         })
         if mid is None:
             out["verdict"] = ("bad", "NO MODEL ID",
@@ -144,7 +173,7 @@ def apply_dpi(stages, active):
     hid = core.open_device(dev)
     try:
         snap = core.model_snapshot(hid, 4)
-        layout = core.MODEL_LAYOUT.get(snap["model"])
+        layout, _src = layout_for(hid, snap["model"], probe=False)
         if not layout:
             return {"ok": False, "error": f"model 0x{snap['model']:02x} has no "
                                           f"verified layout - writes disabled"}
@@ -162,7 +191,7 @@ def apply_polling(hz):
     hid = core.open_device(dev)
     try:
         snap = core.model_snapshot(hid, 4)
-        if snap["model"] not in core.MODEL_LAYOUT:
+        if not layout_for(hid, snap["model"], probe=False)[0]:
             return {"ok": False, "error": f"model 0x{snap['model']:02x} has no "
                                           f"verified layout - writes disabled"}
         acked, block, seen = core.write_polling(hid, hz)
@@ -174,13 +203,18 @@ def apply_polling(hz):
         hid.close()
 
 
+def _model_of(hid):
+    return core.model_snapshot(hid, 4)["model"]
+
+
 def read_config():
     dev = core.find_device()
     hid = core.open_device(dev)
     try:
         snap = core.model_snapshot(hid, 4)
-        layout = core.MODEL_LAYOUT.get(snap["model"])
-        out = {"model": snap["model"], "layout": layout, "stages": [],
+        layout, lsource = layout_for(hid, snap["model"])
+        out = {"model": snap["model"], "layout": layout, "layout_source": lsource,
+               "stages": [],
                "active": None, "polling": None}
         if not layout:
             return out
@@ -204,7 +238,7 @@ def raw_write(report, hexs, force):
     hid = core.open_device(dev)
     try:
         snap = core.model_snapshot(hid, 4)
-        verified = snap["model"] in core.MODEL_LAYOUT
+        verified = bool(layout_for(hid, snap["model"], probe=False)[0])
         if not verified and not force:
             return {"ok": False, "error": f"model 0x{snap['model']:02x} unverified - "
                                           f"tick Force to send raw bytes anyway"}
@@ -282,6 +316,27 @@ class Handler(BaseHTTPRequestHandler):
             except Exception:
                 return {}
 
+        if path == "/api/identify":
+            def work():
+                # probe once: model_report() would resolve again (and probing is
+                # expensive - each silent layout costs seconds of USB timeouts)
+                dev = core.find_device()
+                hid = core.open_device(dev)
+                try:
+                    model = _model_of(hid)
+                    layout, source, detail = core.resolve_layout(
+                        hid, model, budget=4.0)
+                    _LAYOUT_CACHE[model] = (layout, source, time.time())
+                    entry = core.load_catalog().get(f"0x{model:02x}") or {}
+                    return {"model": model,
+                            "name": entry.get("name") or core.MODELS.get(model),
+                            "layout": layout, "source": source, "detail": detail}
+                finally:
+                    hid.close()
+            try:
+                return self._send(200, work())
+            except Exception as e:  # noqa: BLE001
+                return self._send(200, {"error": str(e)})
         if path == "/api/read":
             return self._send(200, {"text": run_read()})
         if path == "/api/dpi":

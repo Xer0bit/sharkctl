@@ -738,3 +738,138 @@ def restore(hid, path, force=False):
         results.append((rid_hex, item.get("name", ""), acked, len(seen)))
     return results
 
+
+# ----------------------------------------------------------------- smart ID
+# The model id arrives from the device; the *layout* used to be a hardcoded
+# table. Now the tool learns it: catalog first, then probe the device with both
+# candidate block lengths and keep the one whose checksum and decoded values
+# actually validate. A learned result is remembered per model id.
+CATALOG_FILES = [
+    os.path.join(os.path.dirname(os.path.abspath(__file__)), "models.json"),
+    os.path.join(os.path.expanduser("~"), ".config", "sharkctl", "models.json"),
+]
+
+
+def load_catalog():
+    import json
+    cat = {}
+    for path in CATALOG_FILES:
+        try:
+            with open(path) as fh:
+                cat.update(json.load(fh))
+        except (OSError, ValueError):
+            continue
+    return cat
+
+
+def save_learned(model, layout, note=""):
+    """Remember a probed layout in the user catalog (~/.config/sharkctl)."""
+    import json
+    path = CATALOG_FILES[1]
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    try:
+        with open(path) as fh:
+            cat = json.load(fh)
+    except (OSError, ValueError):
+        cat = {}
+    key = f"0x{model:02x}"
+    entry = cat.get(key) or {}
+    entry.update({"layout": layout, "source": "probed", "note": note,
+                  "learned": time.strftime("%Y-%m-%dT%H:%M:%S")})
+    entry.setdefault("name", MODELS.get(model, f"model 0x{model:02x}"))
+    cat[key] = entry
+    with open(path, "w") as fh:
+        json.dump(cat, fh, indent=2, sort_keys=True)
+    return path
+
+
+def validate_dpi_block(data, layout):
+    """Score how well `data` reads as a report 0x04 in `layout` (0..5).
+
+    The checksum is the real signal: a wrong interpretation of a 52-byte block
+    as 56 (or vice versa) almost never satisfies it *and* decodes to sane DPIs.
+    """
+    n = LAYOUT_LEN.get(layout)
+    notes = []
+    if n is None or len(data) < n:
+        return 0, ["short read"]
+    if data[0] != 0x04:
+        return 0, [f"report id 0x{data[0]:02x} != 0x04"]
+    score = 0
+    if data[1] != n:
+        # the device states its own block length; a mismatch is disqualifying,
+        # not merely a deduction (the checksum region is identical for both
+        # layouts, so without this an X3 block "passes" as X11)
+        return 0, [f"length byte {data[1]} != {n}"]
+    score += 1
+    s = sum(data[3:50]) & 0xFFFF
+    if data[50] == (s >> 8) and data[51] == (s & 0xFF):
+        score += 2
+        notes.append("checksum ok")
+    else:
+        notes.append("checksum mismatch")
+    stages = dpi_from_block(data, layout)
+    plausible = bool(stages) and len(stages) <= 8 and all(
+        50 <= d <= 30000 for _s, d in stages)
+    if plausible:
+        score += 2
+        notes.append("stages " + ",".join(str(d) for _s, d in stages))
+    else:
+        notes.append("implausible stages")
+    if layout == "x11" and data[49] == 0x02:
+        score += 1
+        notes.append("x11 terminator 0x02")
+    return score, notes
+
+
+def detect_layout(hid, model=None, budget=8.0):
+    """Probe the device for report 0x04 at every candidate length and score it."""
+    results = []
+    for layout in ("x3", "x11"):
+        data, strategy, _log = read_block(
+            hid, 0x04, LAYOUT_LEN[layout], budget=budget)
+        if not data:
+            results.append((0, layout, None, None, ["no answer"]))
+            continue
+        score, notes = validate_dpi_block(data, layout)
+        results.append((score, layout, data, strategy, notes))
+    results.sort(key=lambda r: -r[0])
+    best = results[0] if results else (0, None, None, None, [])
+    return (best[1] if best[0] >= 4 else None), best[2], results
+
+
+def resolve_layout(hid, model=None, budget=8.0):
+    """Catalog -> probe. Returns (layout|None, source, detail)."""
+    if model is None:
+        model = model_snapshot(hid, 4)["model"]
+    if model is None:
+        return None, "no model id", {}
+    entry = load_catalog().get(f"0x{model:02x}") or {}
+    if entry.get("layout"):
+        return entry["layout"], "catalog", entry
+    layout, _data, results = detect_layout(hid, model, budget=budget)
+    detail = {"scores": [(r[0], r[1], r[4]) for r in results]}
+    if layout:
+        path = save_learned(model, layout, note="auto-detected by checksum")
+        detail["saved"] = path
+        return layout, "probed", detail
+    return None, "unknown", detail
+
+
+def model_report(hid, model=None):
+    """Everything the tool can say about this model without being told anything."""
+    if model is None:
+        snap = model_snapshot(hid, 5)
+        model = snap["model"]
+    entry = load_catalog().get(f"0x{model:02x}") if model is not None else None
+    out = {"model": model,
+           "name": (entry or {}).get("name") or (MODELS.get(model) if model is not None else None),
+           "catalog": entry or {},
+           "layout": None, "source": "unknown", "detail": {}}
+    if model is None:
+        return out
+    layout, source, detail = resolve_layout(hid, model)
+    out.update(layout=layout, source=source, detail=detail)
+    return out
+
+

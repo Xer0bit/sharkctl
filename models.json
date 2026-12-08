@@ -1,0 +1,26 @@
+{
+  "0x07": {
+    "layout": "x11",
+    "name": "X11SE",
+    "source": "community",
+    "note": "ATTACK SHARK X11 family, 56-byte report 0x04"
+  },
+  "0x10": {
+    "layout": null,
+    "name": "unidentified (dev unit)",
+    "source": "observed",
+    "note": "model id seen on the development receiver; config blocks do not answer yet - charge the mouse first"
+  },
+  "0x55": {
+    "layout": "x11",
+    "name": "X11",
+    "source": "community",
+    "note": "ATTACK SHARK X11 family, 56-byte report 0x04, slider-encoded DPI"
+  },
+  "0xbe": {
+    "layout": "x11",
+    "name": "X11PRO",
+    "source": "community",
+    "note": "ATTACK SHARK X11 family, 56-byte report 0x04"
+  }
+}

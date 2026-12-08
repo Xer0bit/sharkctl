@@ -33,18 +33,19 @@ def cmd_info(a):
     hid = core.open_device(dev)
     try:
         snap = core.model_snapshot(hid, a.wait)
+        rep = core.model_report(hid, snap["model"])
     finally:
         hid.close()
     mid = snap["model"]
     print(f"model id  : {f'0x{mid:02x}' if mid is not None else 'n/a'}"
-          f"  {core.MODELS.get(mid, 'unlisted') if mid is not None else ''}")
+          f"  {rep['name'] or 'unlisted'}")
     if snap["battery"] is not None:
         print(f"battery   : {snap['battery']}% "
               f"({'charging' if snap['charging'] else 'on battery'})")
     if not snap["heartbeats"]:
         print("link      : NO heartbeats - mouse asleep or off")
-    layout = core.MODEL_LAYOUT.get(mid) if mid is not None else None
-    print(f"layout    : {layout or 'unknown -> read-only (writes disabled)'}")
+    print(f"layout    : {rep['layout'] or 'unknown -> read-only'} "
+          f"({rep['source']})")
     return 0
 
 
@@ -142,16 +143,47 @@ def cmd_diagnose(a):
 
 
 def _require_layout(hid, force, what):
-    """Gate a write on a verified layout, unless the user insists."""
-    snap = core.model_snapshot(hid, 5)
-    mid = snap["model"]
-    layout = core.MODEL_LAYOUT.get(mid) if mid is not None else None
+    """Ask the device what it is, then gate the write on a real answer."""
+    rep = core.model_report(hid)
+    layout = rep["layout"]
     if layout or force:
-        return layout or "x3", snap
+        if rep["source"] == "probed":
+            print(f"layout   : {layout} (auto-detected, remembered in "
+                  f"{rep['detail'].get('saved', '~/.config/sharkctl/models.json')})")
+        return layout or "x3", rep
+    scores = ", ".join(f"{name}={score}" for score, name, _ in
+                       rep["detail"].get("scores", []))
     raise RuntimeError(
-        f"model 0x{mid:02x} has no verified layout — {what} would write guessed "
-        f"bytes.\nRefusing. Use --force to send your own bytes with `sharkctl write`,\n"
-        f"or add the layout: see 'Adding a model' in the README.")
+        f"model 0x{rep['model']:02x} does not answer a readable DPI block "
+        f"({scores or 'no reply'}) — {what} would write guessed bytes.\n"
+        f"Refusing. Charge the mouse and run `sharkctl identify`, or send your own "
+        f"bytes with `sharkctl write --force`.")
+
+
+def cmd_identify(a):
+    dev = core.find_device(a.device)
+    hid = core.open_device(dev)
+    try:
+        rep = core.model_report(hid)
+        mid = rep["model"]
+        print(f"device    : {core.describe(dev)}")
+        print(f"model id  : {f'0x{mid:02x}' if mid is not None else 'none yet'}"
+              f"  {rep['name'] or ''}")
+        print(f"layout    : {rep['layout'] or 'unknown'}"
+              f"  (from {rep['source']})")
+        for score, layout, notes in rep["detail"].get("scores", []):
+            print(f"  {layout:4s} score {score}/5  {'; '.join(notes)}")
+        if rep["source"] == "catalog":
+            print(f"catalog   : {rep['catalog']}")
+        if rep.get("detail", {}).get("saved"):
+            print(f"learned   : saved to {rep['detail']['saved']}")
+        if not rep["layout"]:
+            print("\nNo layout could be proven, so the tool stays read-only for this "
+                  "model.\nMost common cause: the mouse is nearly flat — charge it to "
+                  "100% and re-run.")
+        return 0 if rep["layout"] else 2
+    finally:
+        hid.close()
 
 
 def cmd_dpi(a):
@@ -201,10 +233,11 @@ def cmd_write(a):
     dev = core.find_device(a.device)
     hid = core.open_device(dev)
     try:
-        snap = core.model_snapshot(hid, 4)
-        mid = snap["model"]
-        verified = mid in core.MODEL_LAYOUT
-        print(f"model 0x{mid:02x}  layout {'verified' if verified else 'UNVERIFIED'}")
+        rep = core.model_report(hid)
+        mid = rep["model"]
+        verified = bool(rep["layout"])
+        print(f"model 0x{mid:02x}  layout "
+              f"{rep['layout'] or 'UNVERIFIED'} ({rep['source']})")
         print(f"sending {len(block)}B: {bytes(block).hex(' ')}")
         if not verified and not a.force:
             print("refused: unverified model. Re-run with --force if you captured "
@@ -234,9 +267,9 @@ def cmd_restore(a):
     dev = core.find_device(a.device)
     hid = core.open_device(dev)
     try:
-        snap = core.model_snapshot(hid, 4)
-        if snap["model"] not in core.MODEL_LAYOUT and not a.force:
-            print(f"model 0x{snap['model']:02x} unverified; restoring your own dump "
+        rep = core.model_report(hid)
+        if not rep["layout"] and not a.force:
+            print(f"model 0x{rep['model']:02x} unverified; restoring your own dump "
                   f"is still a raw write. Re-run with --force.")
             return 1
         results = core.restore(hid, a.path, a.force)
@@ -299,7 +332,8 @@ def main():
     ap.add_argument("-d", "--device")
     ap.add_argument("-w", "--wait", type=float, default=6)
     sub = ap.add_subparsers(dest="cmd", required=True)
-    for name in ("info", "read", "diagnose", "udev", "battery", "selftest"):
+    for name in ("info", "read", "diagnose", "udev", "battery", "selftest",
+                 "identify"):
         sub.add_parser(name)
     p = sub.add_parser("monitor")
     p.add_argument("--seconds", type=float, default=3600)
@@ -334,7 +368,7 @@ def main():
           "udev": cmd_udev, "battery": cmd_battery, "monitor": cmd_monitor,
           "web": cmd_web, "selftest": cmd_selftest, "dpi": cmd_dpi,
           "polling": cmd_polling, "write": cmd_write, "backup": cmd_backup,
-          "restore": cmd_restore}[a.cmd]
+          "restore": cmd_restore, "identify": cmd_identify}[a.cmd]
     try:
         return fn(a) or 0
     except RuntimeError as e:

@@ -239,7 +239,7 @@ class Handler(BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
         if path == "/":
-            return self._send(200, PAGE, "text/html; charset=utf-8")
+            return self._send(200, page(), "text/html; charset=utf-8")
         if path == "/api/ping":
             return self._send(200, {"ok": True})
         if path == "/api/state":
@@ -361,272 +361,25 @@ def main(argv=None):
     return 0
 
 
-PAGE = r"""<!doctype html>
-<html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
-<title>sharkui — Attack Shark</title>
-<style>
-:root{--bg:#0f1117;--card:#181c25;--card2:#1f2531;--line:#2b3240;--txt:#d7dee9;
---dim:#7b8496;--accent:#7aa2f7;--ok:#9ece6a;--warn:#e0af68;--bad:#f7768e}
-*{box-sizing:border-box}
-body{margin:0;background:var(--bg);color:var(--txt);
-font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Ubuntu,sans-serif;
-padding:22px;min-height:100vh;display:flex;flex-direction:column}
-h1{font-size:19px;margin:0;letter-spacing:.14em;font-weight:700}
-.sub{color:var(--dim);font-size:12px;margin-top:3px;font-family:ui-monospace,monospace}
-.pill{display:inline-flex;align-items:center;gap:7px;padding:5px 12px;border-radius:999px;
-background:var(--card2);font-size:12px;color:var(--dim)}
-.dot{width:8px;height:8px;border-radius:50%;background:var(--dim)}
-.grid{display:grid;grid-template-columns:340px 1fr;gap:16px;margin-top:18px;flex:1;
-align-items:stretch}
-.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
-.card.grow{display:flex;flex-direction:column;min-height:0}
-.card.grow .console{flex:1;min-height:220px}
-.lbl{font-size:10px;letter-spacing:.12em;color:var(--dim);text-transform:uppercase}
-.batt{font-size:52px;font-weight:700;line-height:1;margin:6px 0 10px}
-.bar{height:9px;border-radius:6px;background:var(--card2);overflow:hidden}
-.bar>i{display:block;height:100%;background:var(--accent);border-radius:6px;
-transition:width .4s ease,background .4s}
-.meta{color:var(--dim);font-size:12px;margin-top:9px}
-.verdict{font-weight:700;letter-spacing:.04em;margin-bottom:6px}
-.hint{color:var(--dim);font-size:13px}
-button{background:var(--card2);color:var(--txt);border:0;border-radius:9px;
-padding:9px 15px;font-size:13px;cursor:pointer;font-family:inherit}
-button:hover{background:#2b3444}
-button.primary{background:var(--accent);color:#0b0e14;font-weight:600}
-button.primary:hover{background:#94b5ff}
-.console{background:#0c0f15;border:1px solid var(--line);border-radius:10px;
-padding:12px;height:270px;overflow:auto;font-family:ui-monospace,SFMono-Regular,monospace;
-font-size:12px;white-space:pre-wrap;color:#aab4c6;margin-top:12px}
-.row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
-.foot{margin-top:auto;padding-top:16px;color:var(--dim);font-size:11px;
-display:flex;justify-content:space-between}
-input{background:var(--card2);border:1px solid var(--line);border-radius:8px;
-color:var(--txt);padding:7px 10px;font:inherit;font-family:ui-monospace,monospace;
-font-size:12px}
-input:focus{outline:1px solid var(--accent)}
-input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
-.seg{display:inline-flex;background:var(--card2);border-radius:9px;overflow:hidden}
-.seg button{background:transparent;border-radius:0;padding:7px 13px;font-size:12px}
-.seg button.on{background:var(--accent);color:#0b0e14;font-weight:600}
-.ctl{display:grid;grid-template-columns:118px 1fr auto;gap:10px;align-items:center;
-padding:9px 0;border-top:1px solid var(--line)}
-.ctl:first-of-type{border-top:0}
-.ctl label{color:var(--dim);font-size:12px}
-.disabled{opacity:.45;pointer-events:none}
-.tiny{color:var(--dim);font-size:11px}
-.badge{font-family:ui-monospace,monospace;background:var(--card2);padding:3px 8px;
-border-radius:6px}
-@media(max-width:760px){.grid{grid-template-columns:1fr}}
-</style></head><body>
-<div class="row" style="justify-content:space-between;align-items:flex-start">
-  <div><h1>ATTACK SHARK</h1>
-    <div class="sub" id="dev">scanning…</div></div>
-  <div class="pill"><span class="dot" id="dot"></span><span id="link">…</span></div>
-</div>
+# ----------------------------------------------------------------- page
+# The UI is ui.html, not a Python string: it is edited as a page, and the
+# server re-reads it when the file changes so a reload shows the new markup.
+_PAGE_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "ui.html")
+_pcache = {"mtime": None, "html": ""}
 
-<div class="grid">
-  <div>
-    <div class="card">
-      <div class="lbl">Battery</div>
-      <div class="batt" id="batt">—</div>
-      <div class="bar"><i id="bar" style="width:0%"></i></div>
-      <div class="meta" id="bstate">no heartbeat yet</div>
-    </div>
-    <div class="card" style="margin-top:16px">
-      <div class="lbl">Configuration</div>
-      <div class="verdict" id="vtitle">checking…</div>
-      <div class="hint" id="vhint"></div>
-    </div>
-  </div>
-  <div style="display:flex;min-height:0">
-    <div class="card grow" style="flex:1">
-      <div class="row" style="justify-content:space-between">
-        <div class="lbl">Events / output</div>
-        <div class="row">
-          <button class="primary" onclick="readCfg()">Read settings</button>
-          <button id="monbtn" onclick="toggleMon()">Monitor</button>
-          <button onclick="scan()">Re-scan</button>
-        </div>
-      </div>
-      <div class="console" id="log">ready.</div>
-    </div>
-  </div>
-</div>
 
-<div class="card" style="margin-top:16px">
-  <div class="row" style="justify-content:space-between;margin-bottom:4px">
-    <div class="lbl">Controls</div>
-    <div class="tiny" id="ctlnote"></div>
-  </div>
-  <div id="controls" class="disabled">
-    <div class="ctl">
-      <label>DPI stages</label>
-      <div class="row">
-        <input id="stages" size="26" placeholder="800,1600,3200">
-        <span class="tiny">active</span>
-        <input id="active" size="3" value="1">
-      </div>
-      <button class="primary" onclick="setDpi()">Apply</button>
-    </div>
-    <div class="ctl">
-      <label>Polling rate</label>
-      <div class="seg" id="pollseg">
-        <button onclick="setPoll(125)">125</button>
-        <button onclick="setPoll(250)">250</button>
-        <button onclick="setPoll(500)">500</button>
-        <button onclick="setPoll(1000)">1000</button>
-      </div>
-      <span class="tiny" id="pollnow">—</span>
-    </div>
-    <div class="ctl">
-      <label>Profile</label>
-      <div class="row">
-        <button onclick="backupCfg()">Backup</button>
-        <button onclick="document.getElementById('rfile').click()">Restore</button>
-        <input type="file" id="rfile" accept=".json" style="display:none" onchange="restoreCfg(this)">
-      </div>
-      <span class="tiny">raw blocks, JSON</span>
-    </div>
-  </div>
-  <div class="ctl" style="margin-top:6px">
-    <label>Raw write</label>
-    <div class="row">
-      <input id="wreport" size="4" placeholder="0x04">
-      <input id="whex" size="40" placeholder="04 34 01 ...">
-      <label class="tiny" style="display:flex;align-items:center;gap:6px">
-        <input type="checkbox" id="wforce"> force</label>
-    </div>
-    <button onclick="rawWrite()">Send</button>
-  </div>
-</div>
+def page():
+    try:
+        st = os.stat(_PAGE_FILE)
+        if st.st_mtime != _pcache["mtime"]:
+            with open(_PAGE_FILE, encoding="utf-8") as fh:
+                _pcache["html"] = fh.read()
+            _pcache["mtime"] = st.st_mtime
+        return _pcache["html"]
+    except OSError as e:
+        return ("<!doctype html><body style=\"font:14px system-ui;padding:40px\">"
+                f"<h1>sharkui</h1><p>ui.html is missing next to sharkweb.py: {e}</p>")
 
-<div class="foot">
-  <span id="plat">—</span>
-  <span class="badge" id="backend">—</span>
-</div>
-
-<script>
-let since=0, monTimer=null, busy=false;
-const $=id=>document.getElementById(id);
-function log(t,clear){const l=$('log'); if(clear) l.textContent=''; 
-  l.textContent += (l.textContent && !clear ? '\n':'') + t; l.scrollTop=l.scrollHeight;}
-function pill(ok,text){$('dot').style.background= ok?'var(--ok)':'var(--bad)';
-  $('link').textContent=text; $('link').style.color= ok?'var(--ok)':'var(--bad)';}
-async function scan(){
-  try{
-    const s=await (await fetch('/api/state')).json();
-    $('dev').textContent = s.device || 'no device';
-    $('plat').textContent = 'platform: '+(s.platform||'?')+(s.sim?'  · simulated':'');
-    $('backend').textContent = 'backend: '+(s.backend||'none');
-    pill(!!s.link, s.link?'linked':'no heartbeats');
-    const b=s.battery;
-    $('batt').textContent = (b==null?'—':b+'%');
-    $('batt').style.color = (b!=null&&b<=15)?'var(--bad)':'var(--txt)';
-    $('bar').style.width=(b||0)+'%';
-    $('bar').style.background=(b!=null&&b<=15)?'var(--bad)':'var(--accent)';
-    $('bstate').textContent = b==null ? 'no battery heartbeat — mouse asleep or off'
-      : (s.charging?'charging':'on battery') + (b<=15?'  ·  charge before configuring':'');
-    const v=s.verdict||['warn','',''];
-    const col={ok:'var(--ok)',warn:'var(--warn)',bad:'var(--bad)'}[v[0]]||'var(--warn)';
-    $('vtitle').textContent=v[1]||''; $('vtitle').style.color=col;
-    $('vhint').textContent=v[2]||'';
-  }catch(e){ log('state error: '+e); }
-}
-async function readCfg(){
-  if(busy) return; busy=true; log('reading config blocks…',true);
-  try{ const r=await (await fetch('/api/read',{method:'POST'})).json();
-    log(r.text||'(no output)',true); }catch(e){ log('error: '+e); }
-  busy=false;
-}
-async function toggleMon(){
-  const r=await (await fetch('/api/monitor',{method:'POST'})).json();
-  if(r.monitoring){ $('monbtn').textContent='Stop'; $('monbtn').classList.add('primary');
-    log('monitoring…',true); since=0; poll();
-  } else { $('monbtn').textContent='Monitor'; $('monbtn').classList.remove('primary');
-    if(monTimer) clearTimeout(monTimer); monTimer=null; }
-}
-async function poll(){
-  try{
-    const r=await (await fetch('/api/events?since='+since)).json();
-    for(const e of r.events){
-      if(e.error){ log('! '+e.error); continue; }
-      log(`${e.t}  model=0x${e.model.toString(16).padStart(2,'0')} `+
-          `evt=0x${e.evt.toString(16).padStart(2,'0')} ${e.name}  v0=${e.v0} v1=${e.v1}`);
-      if(e.evt===0x40){ const v=e.v1<=100?e.v1:Math.floor(e.v1/10);
-        $('batt').textContent=v+'%'; $('bar').style.width=v+'%'; }
-    }
-    since=r.total;
-    if(r.monitoring) monTimer=setTimeout(poll,700);
-    else { $('monbtn').textContent='Monitor'; $('monbtn').classList.remove('primary'); }
-  }catch(e){ monTimer=setTimeout(poll,1500); }
-}
-scan(); setInterval(scan, 5000);
-loadConfig();
-if(location.hash === '#read') readCfg();
-
-/* ---- controls ---- */
-function markPoll(hz){
-  document.querySelectorAll('#pollseg button').forEach(
-    b => b.classList.toggle('on', b.textContent === String(hz)));
-}
-async function loadConfig(){
-  try{
-    const c = await (await fetch('/api/config')).json();
-    const known = !!c.layout;
-    $('controls').className = known ? '' : 'disabled';
-    $('ctlnote').textContent = known
-      ? 'layout ' + c.layout
-      : 'writes disabled — no verified layout for model 0x' +
-        (c.model!=null ? c.model.toString(16).padStart(2,'0') : '??');
-    if(c.stages && c.stages.length){
-      $('stages').value = c.stages.join(',');
-      if(c.active) $('active').value = c.active;
-    }
-    if(c.polling){ $('pollnow').textContent = c.polling + ' Hz'; markPoll(c.polling); }
-  }catch(e){ log('config error: ' + e); }
-}
-async function post(url, obj){
-  return await (await fetch(url, {method:'POST', body: JSON.stringify(obj||{})})).json();
-}
-async function setDpi(){
-  log('applying DPI…', true);
-  const r = await post('/api/dpi', {stages: $('stages').value, active: +$('active').value});
-  if(!r.ok){ log('FAILED: ' + (r.error||'no ack'), true); return; }
-  log('ack  ' + r.block, true);
-  if(r.readback) log('readback  ' + r.readback.map(x=>x[0]+':'+x[1]).join(', '));
-  loadConfig();
-}
-async function setPoll(hz){
-  log('setting ' + hz + ' Hz…', true);
-  const r = await post('/api/polling', {hz});
-  if(!r.ok){ log('FAILED: ' + (r.error||'no ack'), true); return; }
-  log('ack  ' + r.block + '\nreadback  ~' + r.readback + ' Hz', true);
-  markPoll(r.readback); $('pollnow').textContent = r.readback + ' Hz';
-}
-function backupCfg(){ window.location = '/api/backup'; }
-async function restoreCfg(inp){
-  const f = inp.files[0]; if(!f) return;
-  try{
-    const j = JSON.parse(await f.text());
-    j.force = true;
-    log('restoring ' + f.name + '…', true);
-    const r = await post('/api/restore', j);
-    log((r.ok ? 'restored ' : 'partial: ') +
-        (r.results||[]).map(x=>x[0]+' '+x[1]+' '+(x[2]?'acked':'NO ACK')).join('\n'), true);
-  }catch(e){ log('restore failed: ' + e, true); }
-  inp.value = '';
-}
-async function rawWrite(){
-  const hex = $('whex').value.trim();
-  if(!hex){ log('nothing to send', true); return; }
-  log('raw write ' + hex + '…', true);
-  const r = await post('/api/write', {report: $('wreport').value.trim() || null,
-    hex, force: $('wforce').checked});
-  log(r.ok ? 'acked  ' + r.sent : 'FAILED: ' + (r.error||'no ack'), true);
-}
-</script></body></html>
-"""
 
 if __name__ == "__main__":
     sys.exit(main())

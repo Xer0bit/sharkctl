@@ -1,0 +1,563 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>sharkui</title>
+<style>
+:root{
+  --font: -apple-system, BlinkMacSystemFont, "SF Pro Text", "SF Pro Display",
+          "Helvetica Neue", "Segoe UI", Inter, system-ui, sans-serif;
+  --mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, monospace;
+  --accent:#0a84ff; --green:#28c840; --yellow:#febc2e; --red:#ff5f57;
+  --radius:11px;
+}
+/* ---------- light (default, macOS Aqua) ---------- */
+html[data-theme="light"], html[data-theme="auto"]{
+  --desk: radial-gradient(1200px 700px at 30% -10%, #dfe7f3 0%, #c9d3e3 45%, #b9c4d6 100%);
+  --win:#f5f5f7; --chrome:rgba(246,246,248,.82); --side:rgba(236,236,239,.72);
+  --content:#fff; --card:#fff; --row:#fff; --hair:rgba(0,0,0,.08);
+  --txt:#1d1d1f; --txt2:#6e6e73; --txt3:#8e8e93;
+  --seg:#e9e9eb; --seg-on:#fff; --field:#fff;
+  --btn:#fff; --btn-hover:#fafafa; --shadow:0 32px 80px rgba(20,30,50,.32), 0 2px 8px rgba(20,30,50,.12);
+  --inner:0 0 0 .5px rgba(0,0,0,.09), 0 1px 2px rgba(0,0,0,.05);
+}
+/* ---------- dark (macOS Dark) ---------- */
+@media (prefers-color-scheme: dark){
+  html[data-theme="auto"]{
+    --desk: radial-gradient(1200px 700px at 30% -10%, #2a2b30 0%, #191a1d 50%, #0e0f11 100%);
+    --win:#1e1f22; --chrome:rgba(44,45,50,.82); --side:rgba(40,41,46,.86);
+    --content:#1c1d20; --card:#26272c; --row:#26272c; --hair:rgba(255,255,255,.11);
+    --txt:#f2f2f4; --txt2:#a1a1a8; --txt3:#7c7c85;
+    --seg:#2c2d32; --seg-on:#5a5b61; --field:#2a2b30;
+    --btn:#2f3036; --btn-hover:#383940;
+    --shadow:0 32px 90px rgba(0,0,0,.65), 0 2px 10px rgba(0,0,0,.5);
+    --inner:0 0 0 .5px rgba(255,255,255,.08), 0 1px 2px rgba(0,0,0,.35);
+  }
+}
+html[data-theme="dark"]{
+  --desk: radial-gradient(1200px 700px at 30% -10%, #2a2b30 0%, #191a1d 50%, #0e0f11 100%);
+  --win:#1e1f22; --chrome:rgba(38,39,43,.78); --side:rgba(32,33,37,.72);
+  --content:#1a1b1e; --card:#232428; --row:#232428; --hair:rgba(255,255,255,.09);
+  --txt:#f2f2f4; --txt2:#a1a1a8; --txt3:#7c7c85;
+  --seg:#2c2d32; --seg-on:#5a5b61; --field:#2a2b30;
+  --btn:#2f3036; --btn-hover:#383940;
+  --shadow:0 32px 90px rgba(0,0,0,.65), 0 2px 10px rgba(0,0,0,.5);
+  --inner:0 0 0 .5px rgba(255,255,255,.08), 0 1px 2px rgba(0,0,0,.35);
+}
+*{box-sizing:border-box}
+html,body{height:100%}
+body{
+  margin:0; font:13px/1.45 var(--font); color:var(--txt);
+  background:var(--desk); background-attachment:fixed;
+  -webkit-font-smoothing:antialiased; display:grid; place-items:center; padding:26px;
+}
+/* ---------- window ---------- */
+.win{
+  width:min(1120px,100%); height:min(760px,calc(100vh - 52px)); min-height:520px;
+  background:var(--win); border-radius:12px; box-shadow:var(--shadow);
+  overflow:hidden; display:flex; flex-direction:column;
+  border:.5px solid rgba(0,0,0,.18);
+}
+.titlebar{
+  height:38px; flex:0 0 38px; display:flex; align-items:center; gap:10px;
+  padding:0 12px; background:var(--chrome); backdrop-filter:saturate(180%) blur(22px);
+  -webkit-backdrop-filter:saturate(180%) blur(22px);
+  border-bottom:.5px solid var(--hair); position:relative; user-select:none;
+}
+.lights{display:flex; gap:8px}
+.lights i{width:12px;height:12px;border-radius:50%;display:block;
+  box-shadow:inset 0 0 0 .5px rgba(0,0,0,.15)}
+.lights .r{background:var(--red)} .lights .y{background:var(--yellow)}
+.lights .g{background:var(--green)}
+.title{position:absolute;left:0;right:0;text-align:center;font-weight:600;
+  font-size:13px;color:var(--txt2);pointer-events:none}
+.tb-right{margin-left:auto;display:flex;align-items:center;gap:8px;z-index:2}
+/* ---------- shell ---------- */
+.body{flex:1;display:flex;min-height:0}
+.side{
+  width:216px;flex:0 0 216px;background:var(--side);
+  backdrop-filter:saturate(180%) blur(22px);-webkit-backdrop-filter:blur(22px);
+  border-right:.5px solid var(--hair);padding:14px 10px;display:flex;
+  flex-direction:column;gap:14px;min-height:0;
+}
+.app{display:flex;align-items:center;gap:9px;padding:2px 6px 8px}
+.appicon{width:34px;height:34px;border-radius:9px;display:grid;place-items:center;
+  background:linear-gradient(160deg,#5ac8fa,#0a84ff);color:#fff;
+  box-shadow:0 2px 6px rgba(10,132,255,.35)}
+.appname{font-weight:600;font-size:13px;line-height:1.1}
+.appsub{font-size:11px;color:var(--txt3)}
+nav{display:flex;flex-direction:column;gap:2px}
+nav button{
+  display:flex;align-items:center;gap:9px;width:100%;text-align:left;
+  padding:6px 9px;border:0;border-radius:7px;background:transparent;color:var(--txt);
+  font:inherit;font-size:13px;cursor:pointer;
+}
+nav button:hover{background:rgba(127,127,127,.14)}
+nav button.on{background:var(--accent);color:#fff;box-shadow:0 1px 3px rgba(10,132,255,.4)}
+nav button.on svg{opacity:1}
+nav svg{width:16px;height:16px;opacity:.65;flex:0 0 16px}
+.sidefoot{margin-top:auto;font-size:10.5px;color:var(--txt3);padding:8px 6px 12px;
+  font-family:var(--mono);word-break:break-all}
+/* ---------- content ---------- */
+.content{flex:1;min-width:0;overflow-y:auto;background:var(--content);padding:22px 26px 26px}
+.view{display:none;animation:fade .18s ease}
+.view.on{display:block}
+@keyframes fade{from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none}}
+h1{font-size:20px;font-weight:700;letter-spacing:-.02em;margin:0 0 2px}
+.sub{color:var(--txt3);font-size:12px;margin-bottom:18px}
+h2{font-size:12px;font-weight:600;color:var(--txt2);margin:20px 0 7px;
+  text-transform:none;letter-spacing:0}
+/* grouped inset card, macOS System Settings */
+.card{background:var(--card);border-radius:10px;box-shadow:var(--inner);overflow:hidden}
+.row{display:flex;align-items:center;gap:12px;padding:11px 14px;min-height:46px}
+.row + .row{border-top:.5px solid var(--hair)}
+.row .lab{font-size:13px}
+.row .val{margin-left:auto;color:var(--txt2);font-size:12.5px;
+  font-variant-numeric:tabular-nums}
+.row .ctl{margin-left:auto;display:flex;align-items:center;gap:8px}
+.hint{color:var(--txt3);font-size:11.5px;margin-top:7px;line-height:1.5}
+/* battery */
+.batt-wrap{display:flex;align-items:center;gap:18px;padding:16px}
+.batt-num{font-size:44px;font-weight:700;letter-spacing:-.03em;line-height:1;
+  font-variant-numeric:tabular-nums}
+.batt-side{flex:1;min-width:0}
+.track{height:7px;border-radius:4px;background:rgba(127,127,127,.22);overflow:hidden}
+.track > i{display:block;height:100%;border-radius:4px;background:var(--accent);
+  transition:width .35s ease,background .35s}
+/* callout */
+.callout{display:flex;gap:11px;padding:13px 14px;border-radius:10px;
+  font-size:12.5px;line-height:1.5;box-shadow:var(--inner)}
+.callout .ico{flex:0 0 18px;font-size:15px;line-height:1.2}
+.callout b{display:block;font-size:12.5px;margin-bottom:2px;letter-spacing:.01em}
+.callout.warn{background:rgba(255,204,0,.13);color:#8a6100}
+.callout.ok{background:rgba(52,199,89,.13);color:#0f6b2e}
+.callout.bad{background:rgba(255,59,48,.12);color:#a1190f}
+html[data-theme="dark"] .callout.warn{color:#ffd60a}
+html[data-theme="dark"] .callout.ok{color:#30d158}
+html[data-theme="dark"] .callout.bad{color:#ff6961}
+/* controls */
+.seg{display:inline-flex;background:var(--seg);border-radius:7px;padding:2px;gap:2px}
+.seg button{border:0;background:transparent;color:var(--txt);font:inherit;font-size:12px;
+  padding:4px 12px;border-radius:6px;cursor:pointer}
+.seg button.on{background:var(--seg-on);box-shadow:0 1px 2px rgba(0,0,0,.18);
+  font-weight:600}
+input[type=text],input:not([type]){
+  font:inherit;font-size:12.5px;font-family:var(--mono);color:var(--txt);
+  background:var(--field);border:.5px solid var(--hair);border-radius:6px;
+  padding:5px 8px;box-shadow:inset 0 1px 1px rgba(0,0,0,.04);width:100%;
+}
+input:focus{outline:none;border-color:var(--accent);
+  box-shadow:0 0 0 3.5px rgba(10,132,255,.28)}
+button.push{
+  font:inherit;font-size:12.5px;color:var(--txt);background:var(--btn);
+  border:.5px solid var(--hair);border-radius:6px;padding:5px 12px;cursor:pointer;
+  box-shadow:0 1px 2px rgba(0,0,0,.08);
+}
+button.push:hover{background:var(--btn-hover)}
+button.push.primary{background:var(--accent);color:#fff;border-color:transparent;
+  box-shadow:0 1px 2px rgba(10,132,255,.4)}
+button.push.primary:hover{filter:brightness(1.06)}
+button.push:disabled{opacity:.45;cursor:default}
+.sw{position:relative;width:38px;height:23px;border-radius:12px;background:var(--seg);
+  border:0;cursor:pointer;transition:background .18s;flex:0 0 38px}
+.sw::after{content:"";position:absolute;top:2px;left:2px;width:19px;height:19px;
+  border-radius:50%;background:#fff;box-shadow:0 1px 2px rgba(0,0,0,.3);
+  transition:transform .18s}
+.sw.on{background:var(--green)}
+.sw.on::after{transform:translateX(15px)}
+/* console */
+.console{background:#1c1c1e;color:#d7d7dc;border-radius:10px;padding:12px 14px;
+  font:11.5px/1.55 var(--mono);height:300px;overflow:auto;white-space:pre-wrap;
+  box-shadow:var(--inner);border:.5px solid rgba(0,0,0,.4)}
+.console .t{color:#8e8e93}
+.toolbar{display:flex;align-items:center;gap:8px;margin:12px 0}
+.toolbar .grow{flex:1}
+/* misc */
+.pill{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:999px;
+  background:rgba(127,127,127,.16);font-size:11.5px;color:var(--txt2);
+  font-variant-numeric:tabular-nums}
+.pill i{width:7px;height:7px;border-radius:50%;background:var(--txt3);display:block}
+.badge{font:10.5px var(--mono);color:var(--txt3);background:rgba(127,127,127,.14);
+  padding:2px 8px;border-radius:6px}
+.split{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+@media (max-width:820px){
+  .side{width:64px;flex:0 0 64px}
+  .appname,.appsub,nav span,.sidefoot{display:none}
+  nav button{justify-content:center;padding:8px}
+  .split{grid-template-columns:1fr}
+  .content{padding:16px}
+}
+</style>
+</head>
+<body>
+<div class="win">
+  <div class="titlebar">
+    <div class="lights"><i class="r"></i><i class="y"></i><i class="g"></i></div>
+    <div class="title">sharkui</div>
+    <div class="tb-right">
+      <span class="pill"><i id="dot"></i><span id="linktxt">…</span></span>
+    </div>
+  </div>
+
+  <div class="body">
+    <aside class="side">
+      <div class="app">
+        <div class="appicon">
+          <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor"
+               stroke-width="1.9" stroke-linecap="round"><path d="M12 3v7"/>
+               <rect x="7.5" y="10" width="9" height="11" rx="4.5"/><path d="M12 3v2"/></svg>
+        </div>
+        <div><div class="appname">sharkui</div><div class="appsub">Mouse</div></div>
+      </div>
+
+      <nav>
+        <button class="on" data-view="overview">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round"><path d="M4 15a8 8 0 0 1 16 0"/><path d="M12 15l4-5"/>
+               <circle cx="12" cy="15" r="1.6" fill="currentColor" stroke="none"/></svg>
+          <span>Overview</span>
+        </button>
+        <button data-view="controls">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round"><path d="M4 8h16M4 16h16"/>
+               <path d="M9 5.5v5M15 13.5v5"/></svg>
+          <span>Controls</span>
+        </button>
+        <button data-view="monitor">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round"><path d="M3 12h3l2.5-6 3.5 12 3-8 2 2h4"/></svg>
+          <span>Monitor</span>
+        </button>
+        <button data-view="advanced">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"
+               stroke-linecap="round"><rect x="3" y="4" width="18" height="16" rx="3"/>
+               <path d="M7 10l2.5 2L7 14M12 15h5"/></svg>
+          <span>Advanced</span>
+        </button>
+      </nav>
+
+      <div class="sidefoot" id="plat">—</div>
+    </aside>
+
+    <main class="content">
+      <!-- OVERVIEW -->
+      <section class="view on" id="v-overview">
+        <h1>Overview</h1>
+        <div class="sub" id="devname">scanning…</div>
+
+        <div class="card">
+          <div class="batt-wrap">
+            <div class="batt-num" id="batt">—</div>
+            <div class="batt-side">
+              <div class="track"><i id="bar" style="width:0%"></i></div>
+              <div class="hint" id="bstate" style="margin-top:9px">no heartbeat yet</div>
+            </div>
+          </div>
+        </div>
+
+        <h2>Status</h2>
+        <div id="verdict"></div>
+
+        <h2>Device</h2>
+        <div class="card">
+          <div class="row"><div class="lab">Model</div><div class="val" id="m-model">—</div></div>
+          <div class="row"><div class="lab">Layout</div><div class="val" id="m-layout">—</div></div>
+          <div class="row"><div class="lab">Backend</div><div class="val" id="m-backend">—</div></div>
+          <div class="row"><div class="lab">Connection</div><div class="val" id="m-conn">—</div></div>
+        </div>
+
+        <div class="toolbar">
+          <button class="push primary" onclick="scan(true)">Re-scan</button>
+          <button class="push" onclick="readCfg()">Read settings</button>
+          <span class="grow"></span>
+          <span class="badge" id="v-backend">—</span>
+        </div>
+      </section>
+
+      <!-- CONTROLS -->
+      <section class="view" id="v-controls">
+        <h1>Controls</h1>
+        <div class="sub">Settings are written to the mouse's flash and stay there.</div>
+
+        <div id="ctl-warn"></div>
+
+        <fieldset id="ctl-body" style="border:0;padding:0;margin:0">
+          <h2>Pointer</h2>
+          <div class="card">
+            <div class="row">
+              <div class="lab">DPI stages</div>
+              <div class="ctl">
+                <input id="stages" placeholder="800,1600,3200" style="width:190px">
+                <span class="hint" style="margin:0">active</span>
+                <input id="active" value="1" style="width:42px;text-align:center">
+                <button class="push primary" onclick="setDpi()">Apply</button>
+              </div>
+            </div>
+            <div class="row">
+              <div class="lab">Polling rate</div>
+              <div class="ctl">
+                <div class="seg" id="pollseg">
+                  <button onclick="setPoll(125)">125</button>
+                  <button onclick="setPoll(250)">250</button>
+                  <button onclick="setPoll(500)">500</button>
+                  <button onclick="setPoll(1000)">1000</button>
+                </div>
+                <span class="val" id="pollnow" style="margin:0">—</span>
+              </div>
+            </div>
+          </div>
+
+          <h2>Profile</h2>
+          <div class="card">
+            <div class="row">
+              <div class="lab">Backup / restore</div>
+              <div class="ctl">
+                <button class="push" onclick="backupCfg()">Backup…</button>
+                <button class="push" onclick="document.getElementById('rfile').click()">Restore…</button>
+                <input type="file" id="rfile" accept=".json" hidden onchange="restoreCfg(this)">
+              </div>
+            </div>
+            <div class="row">
+              <div class="lab">Last read</div>
+              <div class="val" id="lastread">—</div>
+            </div>
+          </div>
+        </fieldset>
+
+        <h2>Output</h2>
+        <div class="console" id="clog">ready.</div>
+      </section>
+
+      <!-- MONITOR -->
+      <section class="view" id="v-monitor">
+        <h1>Monitor</h1>
+        <div class="sub">Live input reports from the receiver — battery, DPI stage, write acks.</div>
+        <div class="toolbar">
+          <button class="push primary" id="monbtn" onclick="toggleMon()">Start</button>
+          <button class="push" onclick="document.getElementById('evlog').textContent=''">Clear</button>
+          <span class="grow"></span>
+          <span class="badge" id="monstate">idle</span>
+        </div>
+        <div class="console" id="evlog"></div>
+      </section>
+
+      <!-- ADVANCED -->
+      <section class="view" id="v-advanced">
+        <h1>Advanced</h1>
+        <div class="sub">Raw feature reports. These bytes go straight to the device.</div>
+
+        <h2>Raw write</h2>
+        <div class="card">
+          <div class="row">
+            <div class="lab">Report</div>
+            <div class="ctl">
+              <input id="wreport" placeholder="0x04" style="width:70px">
+              <input id="whex" placeholder="04 34 01 …" style="width:300px">
+            </div>
+          </div>
+          <div class="row">
+            <div class="lab">Allow unverified model</div>
+            <div class="ctl"><button class="sw" id="wforce" onclick="this.classList.toggle('on')"></button></div>
+          </div>
+          <div class="row">
+            <div class="lab">Send block</div>
+            <div class="ctl"><button class="push primary" onclick="rawWrite()">Send</button></div>
+          </div>
+        </div>
+
+        <h2>Diagnostics</h2>
+        <div class="card">
+          <div class="row"><div class="lab">Read every block</div>
+            <div class="ctl"><button class="push" onclick="readCfg()">Run</button></div></div>
+          <div class="row"><div class="lab">Udev rule (Linux)</div>
+            <div class="ctl"><button class="push" onclick="showUdev()">Show</button></div></div>
+        </div>
+        <div class="console" id="alog" style="height:220px">—</div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+const $ = id => document.getElementById(id);
+const q = new URLSearchParams(location.search);
+if (q.get('theme')) document.documentElement.dataset.theme = q.get('theme');
+
+/* ---- navigation ---- */
+document.querySelectorAll('nav button').forEach(b => {
+  b.onclick = () => {
+    document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+    document.querySelectorAll('.view').forEach(v =>
+      v.classList.toggle('on', v.id === 'v-' + b.dataset.view));
+  };
+});
+
+/* deep links: ?view=controls for screenshots and bookmarks */
+const wanted = q.get('view');
+if (wanted) {
+  const b = document.querySelector(`nav button[data-view="${wanted}"]`);
+  if (b) b.click();
+}
+
+/* ---- log helpers ---- */
+function put(el, text, clear) {
+  const n = typeof el === 'string' ? $(el) : el;
+  if (clear) n.textContent = '';
+  n.textContent += (n.textContent && n.textContent !== 'ready.' ? '\n' : '') + text;
+  n.scrollTop = n.scrollHeight;
+}
+const clog = t => put('clog', t);
+const alog = t => put('alog', t);
+
+/* ---- state ---- */
+async function scan(force) {
+  try {
+    const s = await (await fetch('/api/state')).json();
+    $('devname').textContent = s.device || 'no device';
+    $('plat').textContent = (s.platform || '?') + (s.sim ? ' · simulated' : '');
+    $('m-backend').textContent = s.backend || '—';
+    $('v-backend').textContent = 'backend: ' + (s.backend || 'none');
+    $('m-conn').textContent = s.link ? 'linked' : 'no heartbeats';
+    document.getElementById('dot').style.background =
+      s.link ? 'var(--green)' : 'var(--red)';
+    $('linktxt').textContent = s.model != null
+      ? 'model 0x' + s.model.toString(16).padStart(2, '0') : '—';
+    $('m-model').textContent = s.model != null
+      ? '0x' + s.model.toString(16).padStart(2, '0') + ' — ' + (s.model_name || '') : '—';
+    $('m-layout').textContent = s.layout || 'unverified (read-only)';
+
+    const b = s.battery;
+    $('batt').textContent = b == null ? '—' : b + '%';
+    $('batt').style.color = (b != null && b <= 15) ? 'var(--red)' : 'var(--txt)';
+    $('bar').style.width = (b || 0) + '%';
+    $('bar').style.background = (b != null && b <= 15) ? 'var(--red)' : 'var(--accent)';
+    $('bstate').textContent = b == null
+      ? 'No battery heartbeat — the mouse is asleep or switched off.'
+      : (s.charging ? 'Charging' : 'On battery') +
+        (b <= 15 ? ' — charge before configuring.' : '');
+
+    const v = s.verdict || ['warn', '', ''];
+    const icon = {ok: '✓', warn: '!', bad: '×'}[v[0]] || '!';
+    $('verdict').innerHTML =
+      `<div class="callout ${v[0]}"><div class="ico">${icon}</div><div>` +
+      `<b>${v[1] || ''}</b>${v[2] || ''}</div></div>`;
+    loadConfig();
+  } catch (e) { clog('state error: ' + e); }
+}
+
+/* ---- config ---- */
+function markPoll(hz) {
+  document.querySelectorAll('#pollseg button').forEach(
+    b => b.classList.toggle('on', b.textContent === String(hz)));
+}
+async function loadConfig() {
+  try {
+    const c = await (await fetch('/api/config')).json();
+    const known = !!c.layout;
+    $('ctl-body').disabled = !known;
+    $('ctl-body').style.opacity = known ? '1' : '.45';
+    $('ctl-warn').innerHTML = known ? '' :
+      `<div class="callout warn"><div class="ico">!</div><div><b>Writes disabled</b>` +
+      `Model 0x${c.model != null ? c.model.toString(16).padStart(2, '0') : '??'} has no ` +
+      `verified layout — sending guessed DPI bytes would overwrite every stage. ` +
+      `Use Advanced → raw write if you have a capture.</div></div>`;
+    if (c.stages && c.stages.length) {
+      $('stages').value = c.stages.join(',');
+      if (c.active) $('active').value = c.active;
+    }
+    if (c.polling) { $('pollnow').textContent = c.polling + ' Hz'; markPoll(c.polling); }
+  } catch (e) { clog('config error: ' + e); }
+}
+
+/* ---- actions ---- */
+async function post(url, body) {
+  return await (await fetch(url, {method: 'POST', body: JSON.stringify(body || {})})).json();
+}
+async function setDpi() {
+  clog('applying DPI…', true);
+  const r = await post('/api/dpi', {stages: $('stages').value, active: +$('active').value});
+  if (!r.ok) return clog('FAILED: ' + (r.error || 'no ack'));
+  clog('ack  ' + r.block);
+  if (r.readback) clog('readback  ' + r.readback.map(x => x[0] + ':' + x[1]).join(', '));
+  $('lastread').textContent = new Date().toLocaleTimeString();
+  loadConfig();
+}
+async function setPoll(hz) {
+  const r = await post('/api/polling', {hz});
+  if (!r.ok) return clog('FAILED: ' + (r.error || 'no ack'), true);
+  clog('polling acked  ' + r.block + '\nreadback  ~' + r.readback + ' Hz', true);
+  markPoll(r.readback); $('pollnow').textContent = r.readback + ' Hz';
+}
+function backupCfg() { location.href = '/api/backup'; }
+async function restoreCfg(inp) {
+  const f = inp.files[0]; if (!f) return;
+  try {
+    const j = JSON.parse(await f.text()); j.force = true;
+    clog('restoring ' + f.name + '…', true);
+    const r = await post('/api/restore', j);
+    clog((r.ok ? 'restored: ' : 'partial: ') +
+      (r.results || []).map(x => x[0] + ' ' + x[1] + ' ' + (x[2] ? 'acked' : 'NO ACK')).join('\n'));
+  } catch (e) { clog('restore failed: ' + e, true); }
+  inp.value = '';
+}
+async function rawWrite() {
+  const hex = $('whex').value.trim(); if (!hex) return clog('nothing to send', true);
+  clog('raw write ' + hex + '…', true);
+  const r = await post('/api/write', {
+    report: $('wreport').value.trim() || null, hex,
+    force: $('wforce').classList.contains('on')});
+  clog(r.ok ? 'acked  ' + r.sent : 'FAILED: ' + (r.error || 'no ack'));
+}
+async function readCfg() {
+  const r = await (await fetch('/api/read', {method: 'POST'})).json();
+  $('lastread').textContent = new Date().toLocaleTimeString();
+  const t = r.text || '(no output)';
+  clog(t, true); alog(t, true);
+}
+function showUdev() {
+  alog('SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", ATTRS{idProduct}=="fa60", ' +
+       'TAG+="uaccess", MODE="0660"\n' +
+       'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", ATTRS{idProduct}=="fa61", ' +
+       'TAG+="uaccess", MODE="0660"', true);
+}
+
+/* ---- monitor ---- */
+let monTimer = null, since = 0;
+async function toggleMon() {
+  const r = await post('/api/monitor');
+  const btn = $('monbtn');
+  if (r.monitoring) {
+    btn.textContent = 'Stop'; btn.classList.add('primary');
+    $('monstate').textContent = 'live';
+    document.getElementById('evlog').textContent = ''; since = 0; poll();
+  } else {
+    btn.textContent = 'Start'; btn.classList.remove('primary');
+    $('monstate').textContent = 'idle';
+    if (monTimer) { clearTimeout(monTimer); monTimer = null; }
+  }
+}
+async function poll() {
+  try {
+    const r = await (await fetch('/api/events?since=' + since)).json();
+    for (const e of r.events) {
+      if (e.error) { put('evlog', '! ' + e.error); continue; }
+      put('evlog', `<span class="t">${e.t}</span>  model=0x${
+        e.model.toString(16).padStart(2, '0')} evt=0x${
+        e.evt.toString(16).padStart(2, '0')} ${e.name}  v0=${e.v0} v1=${e.v1}`);
+      if (e.evt === 0x40) {
+        const v = e.v1 <= 100 ? e.v1 : Math.floor(e.v1 / 10);
+        $('batt').textContent = v + '%'; $('bar').style.width = v + '%';
+      }
+    }
+    since = r.total;
+    if (r.monitoring) monTimer = setTimeout(poll, 700);
+    else { $('monbtn').textContent = 'Start'; $('monstate').textContent = 'idle'; }
+  } catch (e) { monTimer = setTimeout(poll, 1500); }
+}
+
+scan(); setInterval(scan, 6000);
+</script>
+</body>
+</html>

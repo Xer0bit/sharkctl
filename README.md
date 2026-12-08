@@ -7,7 +7,11 @@ sharkctl info      # model, battery, layout
 sharkui            # browser UI -> http://127.0.0.1:8765
 ```
 
-![sharkui](docs/ui.png)
+![sharkui light](docs/ui.png)
+
+<sub>Light and dark follow the system appearance · `?theme=dark` · `?view=controls` for deep links</sub>
+
+![sharkui dark](docs/ui-dark.png)
 
 The vendor's configurator (`AttackShark.exe`) is Windows-only. The mouse already works as a mouse on Linux and macOS — the kernel HID driver handles that. What's missing is the *configuration* channel, and that is what this project speaks. Settings are stored in the mouse's flash, so nothing has to keep running afterwards.
 

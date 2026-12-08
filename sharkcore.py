@@ -29,10 +29,39 @@ PLATFORM = sys.platform
 IOC_RW = 3
 HIDIOC_GET, HIDIOC_SET = 0x07, 0x06
 
+VENDOR = 0x1D57                      # Attack Shark / Beken receiver vendor
 DEVICE_IDS = {
-    (0x1D57, 0xFA60): "2.4G dongle",
-    (0x1D57, 0xFA61): "USB cable",
+    (VENDOR, 0xFA60): "2.4G dongle",
+    (VENDOR, 0xFA61): "USB cable",
+    0x0055: "Bluetooth",             # BT mode reports product id 0x55
 }
+BUS_NAMES = {0x0003: "usb", 0x0005: "bluetooth", 0x0018: "i2c", 0x0001: "pci"}
+
+
+def parse_hidraw_uevent(text, node=""):
+    """Parse a hidraw uevent. Bus is NOT always 0003 - Bluetooth is 0005."""
+    m = re.search(r"HID_ID=([0-9A-Fa-f]{4,8}):([0-9A-Fa-f]{8}):([0-9A-Fa-f]{8})", text)
+    if not m:
+        return None
+    bus, vid, pid = int(m.group(1), 16), int(m.group(2), 16), int(m.group(3), 16)
+    name = re.search(r"HID_NAME=(.*)", text)
+    phys = re.search(r"input(\d+)", text)
+    return {
+        "node": node, "bus": bus,
+        "transport": BUS_NAMES.get(bus, f"0x{bus:04x}"),
+        "vid": vid, "pid": pid,
+        "iface": int(phys.group(1)) if phys else -1,
+        "name": (name.group(1).strip() if name else "?"),
+    }
+
+
+def is_candidate(dev):
+    """Vendor match covers dongle, cable and Bluetooth; name is the fallback
+    for stacks that report vendor 0x0000 over BT."""
+    if dev.get("vid") == VENDOR:
+        return True
+    name = (dev.get("name") or "").lower()
+    return any(k in name for k in ("attack shark", "attackshark"))
 
 MODELS = {
     0x55: "X11", 0x07: "X11SE", 0xBE: "X11PRO", 0x10: "unknown (this unit)",
@@ -75,7 +104,8 @@ def _feature_pages(desc):
 
 def linux_nodes():
     out = []
-    base_dir = "/sys/class/hidraw"
+    # injectable so the enumerator can be tested without the hardware
+    base_dir = os.environ.get("SHARK_SYSFS_HIDRAW", "/sys/class/hidraw")
     if not os.path.isdir(base_dir):
         return out
     for n in sorted(os.listdir(base_dir)):
@@ -84,20 +114,15 @@ def linux_nodes():
             uev = open(f"{base}/device/uevent").read()
         except OSError:
             continue
-        m = re.search(r"HID_ID=0003:([0-9A-F]{8}):([0-9A-F]{8})", uev)
-        if not m:
+        parsed = parse_hidraw_uevent(uev, f"/dev/{n}")
+        if not parsed:
             continue
-        vid, pid = int(m.group(1), 16), int(m.group(2), 16)
-        name = re.search(r"HID_NAME=(.*)", uev)
-        phys = re.search(r"input(\d+)", uev)
         try:
             pages = _feature_pages(open(f"{base}/device/report_descriptor", "rb").read())
         except OSError:
             pages = set()
-        out.append({"backend": "linux", "node": f"/dev/{n}", "vid": vid, "pid": pid,
-                    "iface": int(phys.group(1)) if phys else -1,
-                    "name": (name.group(1).strip() if name else "?"),
-                    "feature_pages": pages})
+        parsed.update(backend="linux", feature_pages=pages)
+        out.append(parsed)
     return out
 
 
@@ -436,7 +461,7 @@ def enumerate_devices():
         return [{"backend": "sim", "node": "sim:0", "vid": 0x1D57, "pid": 0xFA60,
                  "iface": 2, "name": "Attack Shark (simulated)", "feature_pages": {0x0B}}]
     if PLATFORM.startswith("linux"):
-        return [d for d in linux_nodes() if (d["vid"], d["pid"]) in DEVICE_IDS]
+        return [d for d in linux_nodes() if is_candidate(d)]
     if PLATFORM == "darwin":
         devs = []
         try:
@@ -453,7 +478,8 @@ def enumerate_devices():
         except Exception:
             pass
         for d in mac_devices():
-            if (d["pid"] or 0) in (0xFA60, 0xFA61):
+            if d.get("vid") == VENDOR or is_candidate(d):
+                d.setdefault("transport", "bluetooth" if not d.get("pid") else "usb")
                 devs.append(d)
         return devs
     return []
@@ -478,7 +504,11 @@ def find_device(explicit=None):
         return devs[0]
     cfg = [d for d in devs if 0x0B in d.get("feature_pages", set())]
     if cfg:
-        return sorted(cfg, key=lambda d: d["iface"])[0]
+        # prefer USB interface 2 (the documented config channel), then any
+        # numbered interface, then Bluetooth nodes (which report iface -1)
+        return sorted(cfg, key=lambda d: (0 if d["iface"] == 2 else 1,
+                                          0 if d["iface"] >= 0 else 1,
+                                          d["iface"]))[0]
     if PLATFORM.startswith("linux"):
         cfg = [d for d in devs if d["iface"] == 2]
         if cfg:
@@ -605,7 +635,8 @@ def describe(dev):
     """Human-readable one-liner for a device dict."""
     if dev["backend"] == "sim":
         return "simulated device (SHARK_SIM=1)"
-    return f"{dev['node']} · {dev['name']} · pid 0x{dev['pid']:04x}"
+    return (f"{dev['node']} · {dev['name']} · {dev.get('transport', '?')} "
+            f"pid 0x{dev['pid']:04x}")
 
 
 # ----------------------------------------------------------------- writes

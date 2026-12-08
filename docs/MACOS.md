@@ -92,7 +92,31 @@ EOF
 
 `0xfa60` = dongle, `0xfa61` = cable. Both are supported.
 
-## 5. Run it
+## 5. Bluetooth mode
+
+Pair the mouse with macOS first, outside this tool:
+
+1. Put the mouse in Bluetooth mode — usually **hold the mode/pairing button ~3 s**
+   until the LED flashes fast.
+2. **System Settings → Bluetooth** → pair **ATTACK SHARK …** (product id `0x0055`).
+3. `sharkctl diagnose` should now list it with transport `bluetooth`:
+
+```
+  mac:…   ATTACK SHARK X11   bluetooth   pid=0x0055
+```
+
+**Expect partial function.** Over Bluetooth many of these mice expose an
+input-only profile: no feature reports on usage page `0x0B`, so there is no
+configuration channel — no DPI, polling or lighting. Battery may still read if
+the device sends input report `0x03`. Use the 2.4G dongle or the USB cable to
+configure, and Bluetooth for daily use if you prefer.
+
+If the mouse does not appear in System Settings at all, that is a pairing problem
+rather than a tool problem: remove the old pairing on both sides, toggle the
+mouse back into 2.4G and then to BT, and retry. macOS will not show a device that
+is paired to another host and currently connected there.
+
+## 6. Run it
 
 ### The UI
 ```bash
@@ -121,7 +145,7 @@ sharkctl backup ~/mouse.json
 sharkctl monitor                  # live events
 ```
 
-## 6. It identifies the mouse by itself
+## 7. It identifies the mouse by itself
 
 You never edit a table. `sharkctl identify` does this:
 
@@ -149,7 +173,7 @@ learned   : saved to ~/.config/sharkctl/models.json
 If nothing validates it stays **read-only** rather than guessing — a wrong DPI
 block overwrites every stage at once.
 
-## 7. Optional: better live events
+## 8. Optional: better live events
 
 ```bash
 python3 -m pip install hidapi
@@ -160,12 +184,13 @@ battery heartbeat, DPI-stage changes) need a run-loop callback that the plain
 ctypes path does not set up. With hidapi installed, `sharkctl monitor` and the UI's
 Monitor tab get real-time events. Without it, battery and configuration still work.
 
-## 8. Troubleshooting
+## 9. Troubleshooting
 
 | Symptom | Cause / fix |
 |---|---|
 | `no device` | Input Monitoring not granted, or the terminal wasn't restarted after granting |
 | `Operation not permitted` | same permission; also check the mouse isn't held by another app (Windows VM, Parallels USB passthrough, vendor app in Wine) |
+| Bluetooth paired but tool sees nothing | older build: the enumerator assumed USB (`bus 0003`). Update, then `sharkctl diagnose` — the transport column should say `bluetooth` |
 | Device appears, zero heartbeats | mouse switched off or asleep — click it, or it is at very low battery |
 | `layout unknown`, blocks silent | device refuses config; charge to 100 % and re-run `sharkctl identify` |
 | Battery shows 1–10 % | charge first — several firmwares refuse configuration when nearly flat |
@@ -201,14 +226,14 @@ launchctl load ~/Library/LaunchAgents/dev.sharkctl.sharkui.plist
 Replace `REPLACE_WITH_HOME` with your home path (`echo $HOME`). Remove with
 `launchctl unload …` and delete the file.
 
-## 9. Remove it
+## 10. Remove it
 
 ```bash
 rm -rf ~/.local/bin/shark* ~/.config/sharkctl
 # then delete the terminal entry from System Settings → Privacy & Security → Input Monitoring
 ```
 
-## 10. Differences from Linux
+## 11. Differences from Linux
 
 | | Linux | macOS |
 |---|---|---|

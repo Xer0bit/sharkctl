@@ -113,11 +113,17 @@ def cmd_diagnose(a):
           f"{'   [SIMULATED]' if core.sim_mode() else ''}")
     devs = core.enumerate_devices()
     if not devs:
-        print("devices   : none matching 1d57:fa60 / 1d57:fa61")
+        print("devices   : none matching vendor 0x1d57 (dongle 0xfa60 / cable 0xfa61 "
+              "/ bluetooth 0x55)")
     for d in devs:
         pages = ",".join(f"0x{p:02x}" for p in sorted(d.get("feature_pages") or []))
-        print(f"  {d['node']:14s} backend={d['backend']:5s} pid=0x{d['pid']:04x} "
+        print(f"  {d['node']:14s} {d.get('transport', '?'):9s} pid=0x{d['pid']:04x} "
               f"iface={d['iface']} feature_pages={pages or '-'}")
+    if devs and not any(0x0B in (d.get("feature_pages") or set()) for d in devs):
+        print("  ! no interface exposes feature reports on usage page 0x0B — that is "
+              "the configuration channel.")
+        print("    Bluetooth mode on many of these mice is audio/input only; configure "
+              "over the 2.4G dongle or the USB cable.")
     try:
         dev = core.find_device(a.device)
     except RuntimeError as e:
@@ -281,10 +287,8 @@ def cmd_restore(a):
 
 
 def cmd_udev(_a):
-    print('SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", ATTRS{idProduct}=="fa60", '
-          'TAG+="uaccess", MODE="0660"')
-    print('SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", ATTRS{idProduct}=="fa61", '
-          'TAG+="uaccess", MODE="0660"')
+    print('# Attack Shark: dongle (fa60), cable (fa61) and Bluetooth (0055)')
+    print('SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", TAG+="uaccess", MODE="0660"')
     return 0
 
 

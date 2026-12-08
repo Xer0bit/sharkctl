@@ -536,10 +536,8 @@ async function readCfg() {
   clog(t, true); alog(t, true);
 }
 function showUdev() {
-  alog('SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", ATTRS{idProduct}=="fa60", ' +
-       'TAG+="uaccess", MODE="0660"\n' +
-       'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", ATTRS{idProduct}=="fa61", ' +
-       'TAG+="uaccess", MODE="0660"', true);
+  alog('# Attack Shark: dongle (fa60), cable (fa61), Bluetooth (0055)\n' +
+       'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", TAG+="uaccess", MODE="0660"', true);
 }
 
 /* ---- monitor ---- */

@@ -96,8 +96,8 @@ if [ "$PLATFORM" = Linux ] && [ -d /etc/udev/rules.d ] && command -v udevadm >/d
     RULE=/etc/udev/rules.d/70-sharkctl.rules
     if [ "$RUNNING_AS_ROOT" = 1 ]; then
         printf '%s\n' \
-          'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", ATTRS{idProduct}=="fa60", TAG+="uaccess", MODE="0660"' \
-          'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", ATTRS{idProduct}=="fa61", TAG+="uaccess", MODE="0660"' \
+          '# Attack Shark: dongle (fa60), cable (fa61) and Bluetooth (0055)' \
+          'SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", TAG+="uaccess", MODE="0660"' \
           > "$RULE"
         udevadm control --reload && udevadm trigger --subsystem-match=hidraw
         echo "udev     : rule installed ($RULE)"

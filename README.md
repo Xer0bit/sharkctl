@@ -244,6 +244,37 @@ evt 0x80  profile re-saved
 
 Heartbeats are also the cheapest liveness proof: present means awake, silent means asleep or off.
 
+### Bluetooth mode
+
+The same mouse exposes three transports, and they are **not** equivalent:
+
+| Mode | Vendor:product | Transport | Configuration channel |
+|---|---|---|---|
+| 2.4G dongle | `1d57:fa60` | USB | yes — interface 2, usage page `0x0B` |
+| USB cable | `1d57:fa61` | USB | yes — same protocol, no radio in the way |
+| Bluetooth | `1d57:0055` | BR/EDR | **firmware-dependent** |
+
+Detection is vendor-wide, so all three are found automatically — the enumerator
+reads the HID bus rather than assuming USB (`bus 0003`), which is what used to
+hide Bluetooth devices (`bus 0005`). If both the dongle and a Bluetooth link are
+up, the USB configuration interface wins.
+
+**The honest part:** on many of these mice the Bluetooth profile is input-only —
+no interface exposes feature reports on usage page `0x0B`, so there is nothing to
+write to. `sharkctl diagnose` says so explicitly:
+
+```
+  /dev/hidraw3   bluetooth pid=0x0055 iface=-1 feature_pages=-
+  ! no interface exposes feature reports on usage page 0x0B — that is the
+    configuration channel.
+    Bluetooth mode on many of these mice is audio/input only; configure over the
+    2.4G dongle or the USB cable.
+```
+
+Battery reading may still work over Bluetooth when the device answers input
+report `0x03`; DPI, polling and lighting generally do not. That is the firmware,
+not the tool.
+
 ## Platform backends
 
 | Backend | Platform | Mechanism |
@@ -271,6 +302,8 @@ All four sit behind one API, so the CLI and UI never branch on platform.
 | Battery shows 1–10 % and nothing configures | several firmwares refuse config while nearly flat — charge fully first |
 | `no device` on macOS | Input Monitoring permission |
 | `EPIPE` on the first write, then success | normal: usbhid closes the control pipe after a failed transfer; the tool reopens and retries |
+| Bluetooth mouse not found | the enumerator now accepts bus `0005` (Bluetooth) and any product id from vendor `1d57`; if it still misses, run `sharkctl diagnose` and check the transport column |
+| Bluetooth found but nothing configures | input-only BT profile — configure over the dongle or cable |
 | `sharkui did not answer on http://127.0.0.1:8765/` | the launcher prints the log path; it tries 8765 → 8766 → 8767. Run `python3 ~/.local/bin/sharkweb.py --no-browser --port 8765` in the foreground for the real error. On macOS this was `setsid`, which does not exist there — fixed in 1.1.0 |
 | `read` seems to hang | a failed control transfer blocks ~5 s in the kernel; the probe is time-boxed to 12 s per block by design |
 

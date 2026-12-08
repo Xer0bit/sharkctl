@@ -238,7 +238,7 @@ button.push:disabled{opacity:.45;cursor:default}
         </button>
       </nav>
 
-      <div class="sidefoot" id="plat">—</div>
+      <div class="sidefoot"><span id="plat">—</span><br><span id="ver">—</span></div>
     </aside>
 
     <main class="content">
@@ -373,6 +373,8 @@ button.push:disabled{opacity:.45;cursor:default}
             <div class="ctl"><button class="push" onclick="readCfg()">Run</button></div></div>
           <div class="row"><div class="lab">Udev rule (Linux)</div>
             <div class="ctl"><button class="push" onclick="showUdev()">Show</button></div></div>
+          <div class="row"><div class="lab">Diagnostics bundle</div>
+            <div class="ctl"><button class="push" onclick="copyDiag()">Copy</button></div></div>
         </div>
         <div class="console" id="alog" style="height:220px">—</div>
       </section>
@@ -417,6 +419,7 @@ async function scan(force) {
     const s = await (await fetch('/api/state')).json();
     $('devname').textContent = s.device || 'no device';
     $('plat').textContent = (s.platform || '?') + (s.sim ? ' · simulated' : '');
+    $('ver').textContent = 'v' + (s.version || '?');
     $('m-backend').textContent = s.backend || '—';
     $('v-backend').textContent = 'backend: ' + (s.backend || 'none');
     $('m-conn').textContent = s.link ? 'linked' : 'no heartbeats';
@@ -534,6 +537,17 @@ async function readCfg() {
   $('lastread').textContent = new Date().toLocaleTimeString();
   const t = r.text || '(no output)';
   clog(t, true); alog(t, true);
+}
+async function copyDiag() {
+  try {
+    const d = await (await fetch('/api/diagnostics')).json();
+    const txt = JSON.stringify(d, null, 2);
+    alog(txt, true);
+    if (navigator.clipboard) {
+      await navigator.clipboard.writeText(txt);
+      alog('\n[copied to clipboard — paste this when reporting a problem]');
+    }
+  } catch (e) { alog('diagnostics failed: ' + e, true); }
 }
 function showUdev() {
   alog('# Attack Shark: dongle (fa60), cable (fa61), Bluetooth (0055)\n' +

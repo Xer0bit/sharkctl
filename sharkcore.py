@@ -74,6 +74,17 @@ EVT = {0x10: "dpi stage changed", 0x20: "polling changed", 0x40: "battery",
        0x50: "write ack", 0x60: "battery ticks", 0x70: "lighting", 0x80: "profile"}
 
 
+def tool_version():
+    """Version from the VERSION file next to the code, so a stale install is
+    visible from the UI instead of being guessed at."""
+    try:
+        here = os.path.dirname(os.path.abspath(__file__))
+        with open(os.path.join(here, "VERSION")) as fh:
+            return fh.read().strip() or "dev"
+    except OSError:
+        return "dev"
+
+
 def sim_mode():
     return os.environ.get("SHARK_SIM", "").strip() not in ("", "0", "false")
 

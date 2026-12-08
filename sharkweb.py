@@ -61,7 +61,8 @@ def gather_state():
     now = time.time()
     if STATE.get("cached") and now - STATE.get("cached_at", 0) < 2.0:
         return STATE["cached"]
-    out = {"platform": core.PLATFORM, "sim": core.sim_mode()}
+    out = {"platform": core.PLATFORM, "sim": core.sim_mode(),
+           "version": core.tool_version()}
     try:
         dev = core.find_device()
         out["device"] = core.describe(dev)
@@ -275,7 +276,23 @@ class Handler(BaseHTTPRequestHandler):
         if path == "/":
             return self._send(200, page(), "text/html; charset=utf-8")
         if path == "/api/ping":
-            return self._send(200, {"ok": True})
+            return self._send(200, {"ok": True, "version": core.tool_version()})
+        if path == "/api/diagnostics":
+            rep = {"version": core.tool_version(), "platform": core.PLATFORM,
+                   "sim": core.sim_mode(), "python": sys.version.split()[0],
+                   "devices": [], "selected": None, "state": STATE.get("last", {}),
+                   "events": STATE.get("events", [])[-20:]}
+            try:
+                for d in core.enumerate_devices():
+                    rep["devices"].append({
+                        "node": d.get("node"), "transport": d.get("transport"),
+                        "vid": d.get("vid"), "pid": d.get("pid"),
+                        "iface": d.get("iface"),
+                        "feature_pages": sorted(d.get("feature_pages") or [])})
+                rep["selected"] = core.describe(core.find_device())
+            except Exception as e:  # noqa: BLE001
+                rep["error"] = str(e)
+            return self._send(200, rep)
         if path == "/api/state":
             return self._send(200, gather_state())
         if path == "/api/config":

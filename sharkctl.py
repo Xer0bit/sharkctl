@@ -141,6 +141,112 @@ def cmd_diagnose(a):
     return 0
 
 
+def _require_layout(hid, force, what):
+    """Gate a write on a verified layout, unless the user insists."""
+    snap = core.model_snapshot(hid, 5)
+    mid = snap["model"]
+    layout = core.MODEL_LAYOUT.get(mid) if mid is not None else None
+    if layout or force:
+        return layout or "x3", snap
+    raise RuntimeError(
+        f"model 0x{mid:02x} has no verified layout — {what} would write guessed "
+        f"bytes.\nRefusing. Use --force to send your own bytes with `sharkctl write`,\n"
+        f"or add the layout: see 'Adding a model' in the README.")
+
+
+def cmd_dpi(a):
+    stages = [int(x) for x in a.stages.split(",") if x.strip()]
+    colors = a.colors.split(",") if a.colors else None
+    dev = core.find_device(a.device)
+    hid = core.open_device(dev)
+    try:
+        layout, snap = _require_layout(hid, a.force, "a DPI write")
+        acked, block, seen = core.write_dpi(hid, layout, stages, a.active, colors)
+        print(f"layout   : {layout}   model 0x{snap['model']:02x}")
+        print(f"block    : {block.hex(' ')}")
+        print(f"ack      : {'yes' if acked else 'NO ACK (not applied)'}"
+              f"   events seen: {len(seen)}")
+        if acked:
+            data, _, _ = core.read_block(hid, 0x04, core.LAYOUT_LEN.get(layout, 52))
+            if data:
+                got = core.dpi_from_block(data, layout)
+                print("readback : " + ", ".join(f"{s}:{d}" for s, d in got))
+        return 0 if acked else 1
+    finally:
+        hid.close()
+
+
+def cmd_polling(a):
+    dev = core.find_device(a.device)
+    hid = core.open_device(dev)
+    try:
+        layout, snap = _require_layout(hid, a.force, "a polling write")
+        acked, block, seen = core.write_polling(hid, a.hz)
+        print(f"block    : {block.hex(' ')}")
+        print(f"ack      : {'yes' if acked else 'NO ACK (not applied)'}")
+        data, _, _ = core.read_block(hid, 0x06, 9)
+        if data:
+            print(f"readback : ~{core.POLL_CODES.get(data[3], '?')} Hz")
+        return 0 if acked else 1
+    finally:
+        hid.close()
+
+
+def cmd_write(a):
+    """Raw block write: your bytes, your responsibility."""
+    raw = a.hex.replace("0x", "").replace(" ", "").replace(",", "")
+    block = bytearray.fromhex(raw)
+    if a.report:
+        block[0] = int(a.report, 0)
+    dev = core.find_device(a.device)
+    hid = core.open_device(dev)
+    try:
+        snap = core.model_snapshot(hid, 4)
+        mid = snap["model"]
+        verified = mid in core.MODEL_LAYOUT
+        print(f"model 0x{mid:02x}  layout {'verified' if verified else 'UNVERIFIED'}")
+        print(f"sending {len(block)}B: {bytes(block).hex(' ')}")
+        if not verified and not a.force:
+            print("refused: unverified model. Re-run with --force if you captured "
+                  "these bytes yourself.")
+            return 1
+        acked, seen = core.write_block(hid, bytes(block))
+        print(f"ack      : {'yes' if acked else 'NO ACK (not applied)'}")
+        return 0 if acked else 1
+    finally:
+        hid.close()
+
+
+def cmd_backup(a):
+    dev = core.find_device(a.device)
+    hid = core.open_device(dev)
+    try:
+        out = core.backup(hid, a.path)
+    finally:
+        hid.close()
+    got = ", ".join(f"{k}({v['name']})" for k, v in out["blocks"].items())
+    print(f"saved {len(out['blocks'])} blocks -> {a.path}")
+    print(f"  {got or 'none readable (device did not answer)'}")
+    return 0
+
+
+def cmd_restore(a):
+    dev = core.find_device(a.device)
+    hid = core.open_device(dev)
+    try:
+        snap = core.model_snapshot(hid, 4)
+        if snap["model"] not in core.MODEL_LAYOUT and not a.force:
+            print(f"model 0x{snap['model']:02x} unverified; restoring your own dump "
+                  f"is still a raw write. Re-run with --force.")
+            return 1
+        results = core.restore(hid, a.path, a.force)
+    finally:
+        hid.close()
+    for rid, name, acked, seen in results:
+        print(f"{rid} {name:10s} {'acked' if acked else 'NO ACK'}")
+    return 0 if all(r[2] for r in results) else 1
+
+
 def cmd_udev(_a):
     print('SUBSYSTEM=="hidraw", ATTRS{idVendor}=="1d57", ATTRS{idProduct}=="fa60", '
           'TAG+="uaccess", MODE="0660"')
@@ -197,6 +303,28 @@ def main():
         sub.add_parser(name)
     p = sub.add_parser("monitor")
     p.add_argument("--seconds", type=float, default=3600)
+
+    d = sub.add_parser("dpi", help="set DPI stages")
+    d.add_argument("--stages", required=True, help="e.g. 800,1600,3200")
+    d.add_argument("--active", type=int, default=1)
+    d.add_argument("--colors", help="#ff0000,#00ff00,...")
+    d.add_argument("--force", action="store_true")
+
+    pl = sub.add_parser("polling", help="set polling rate")
+    pl.add_argument("hz", type=int, choices=[125, 250, 500, 1000])
+    pl.add_argument("--force", action="store_true")
+
+    wr = sub.add_parser("write", help="send a raw config block")
+    wr.add_argument("--hex", required=True)
+    wr.add_argument("--report", help="override report id, e.g. 0x04")
+    wr.add_argument("--force", action="store_true")
+
+    bk = sub.add_parser("backup", help="dump readable blocks to JSON")
+    bk.add_argument("path")
+    rs = sub.add_parser("restore", help="write dumped blocks back")
+    rs.add_argument("path")
+    rs.add_argument("--force", action="store_true")
+
     w = sub.add_parser("web")
     w.add_argument("--port", type=int, default=8765)
     w.add_argument("--no-browser", action="store_true")
@@ -204,7 +332,9 @@ def main():
     a = ap.parse_args()
     fn = {"info": cmd_info, "read": cmd_read, "diagnose": cmd_diagnose,
           "udev": cmd_udev, "battery": cmd_battery, "monitor": cmd_monitor,
-          "web": cmd_web, "selftest": cmd_selftest}[a.cmd]
+          "web": cmd_web, "selftest": cmd_selftest, "dpi": cmd_dpi,
+          "polling": cmd_polling, "write": cmd_write, "backup": cmd_backup,
+          "restore": cmd_restore}[a.cmd]
     try:
         return fn(a) or 0
     except RuntimeError as e:

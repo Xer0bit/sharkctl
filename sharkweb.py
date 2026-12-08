@@ -133,6 +133,82 @@ def monitor_thread():
 
 
 # ------------------------------------------------------------------ HTTP
+def apply_dpi(stages, active):
+    dev = core.find_device()
+    hid = core.open_device(dev)
+    try:
+        snap = core.model_snapshot(hid, 4)
+        layout = core.MODEL_LAYOUT.get(snap["model"])
+        if not layout:
+            return {"ok": False, "error": f"model 0x{snap['model']:02x} has no "
+                                          f"verified layout - writes disabled"}
+        acked, block, seen = core.write_dpi(hid, layout, stages, active)
+        data, _, _ = core.read_block(hid, 0x04, core.LAYOUT_LEN.get(layout, 52))
+        return {"ok": acked, "layout": layout, "block": block.hex(" "),
+                "readback": core.dpi_from_block(data, layout) if data else [],
+                "error": None if acked else "no ack from the mouse"}
+    finally:
+        hid.close()
+
+
+def apply_polling(hz):
+    dev = core.find_device()
+    hid = core.open_device(dev)
+    try:
+        snap = core.model_snapshot(hid, 4)
+        if snap["model"] not in core.MODEL_LAYOUT:
+            return {"ok": False, "error": f"model 0x{snap['model']:02x} has no "
+                                          f"verified layout - writes disabled"}
+        acked, block, seen = core.write_polling(hid, hz)
+        data, _, _ = core.read_block(hid, 0x06, 9)
+        return {"ok": acked, "block": block.hex(" "),
+                "readback": core.POLL_CODES.get(data[3]) if data else None,
+                "error": None if acked else "no ack from the mouse"}
+    finally:
+        hid.close()
+
+
+def read_config():
+    dev = core.find_device()
+    hid = core.open_device(dev)
+    try:
+        snap = core.model_snapshot(hid, 4)
+        layout = core.MODEL_LAYOUT.get(snap["model"])
+        out = {"model": snap["model"], "layout": layout, "stages": [],
+               "active": None, "polling": None}
+        if not layout:
+            return out
+        data, _, _ = core.read_block(hid, 0x04, core.LAYOUT_LEN.get(layout, 52))
+        if data:
+            out["stages"] = [d for _s, d in core.dpi_from_block(data, layout)]
+            out["active"] = data[24]
+        data, _, _ = core.read_block(hid, 0x06, 9)
+        if data:
+            out["polling"] = core.POLL_CODES.get(data[3])
+        return out
+    finally:
+        hid.close()
+
+
+def raw_write(report, hexs, force):
+    block = bytearray.fromhex(hexs.replace("0x", "").replace(" ", "").replace(",", ""))
+    if report:
+        block[0] = int(report, 0)
+    dev = core.find_device()
+    hid = core.open_device(dev)
+    try:
+        snap = core.model_snapshot(hid, 4)
+        verified = snap["model"] in core.MODEL_LAYOUT
+        if not verified and not force:
+            return {"ok": False, "error": f"model 0x{snap['model']:02x} unverified - "
+                                          f"tick Force to send raw bytes anyway"}
+        acked, seen = core.write_block(hid, bytes(block))
+        return {"ok": acked, "sent": bytes(block).hex(" "),
+                "error": None if acked else "no ack from the mouse"}
+    finally:
+        hid.close()
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "sharkui"
 
@@ -160,6 +236,24 @@ class Handler(BaseHTTPRequestHandler):
             return self._send(200, PAGE, "text/html; charset=utf-8")
         if path == "/api/state":
             return self._send(200, gather_state())
+        if path == "/api/config":
+            return self._send(200, read_config())
+        if path == "/api/backup":
+            dev = core.find_device()
+            hid = core.open_device(dev)
+            try:
+                out = core.backup(hid, os.path.join(
+                    os.environ.get("TMPDIR", "/tmp"), "shark-backup.json"))
+            finally:
+                hid.close()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Disposition",
+                             'attachment; filename="shark-backup.json"')
+            body = json.dumps(out, indent=2).encode()
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            return self.wfile.write(body)
         if path == "/api/events":
             q = self.path.split("since=")
             since = int(q[1].split("&")[0]) if len(q) > 1 and q[1].isdigit() else 0
@@ -171,11 +265,50 @@ class Handler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         n = int(self.headers.get("Content-Length") or 0)
-        if n:
-            self.rfile.read(n)
+        body = self.rfile.read(n) if n else b""
         path = self.path.split("?")[0]
+
+        def payload():
+            try:
+                return json.loads(body or b"{}")
+            except Exception:
+                return {}
+
         if path == "/api/read":
             return self._send(200, {"text": run_read()})
+        if path == "/api/dpi":
+            p = payload()
+            stages = [int(x) for x in str(p.get("stages", "")).replace(",", " ").split()]
+            try:
+                return self._send(200, apply_dpi(stages, int(p.get("active") or 1)))
+            except Exception as e:  # noqa: BLE001
+                return self._send(200, {"ok": False, "error": str(e)})
+        if path == "/api/polling":
+            p = payload()
+            try:
+                return self._send(200, apply_polling(int(p.get("hz") or 0)))
+            except Exception as e:  # noqa: BLE001
+                return self._send(200, {"ok": False, "error": str(e)})
+        if path == "/api/write":
+            p = payload()
+            try:
+                return self._send(200, raw_write(p.get("report"), p.get("hex", ""),
+                                                 bool(p.get("force"))))
+            except Exception as e:  # noqa: BLE001
+                return self._send(200, {"ok": False, "error": str(e)})
+        if path == "/api/restore":
+            p = payload()
+            dev = core.find_device()
+            hid = core.open_device(dev)
+            try:
+                path_tmp = os.path.join(os.environ.get("TMPDIR", "/tmp"), "shark-restore.json")
+                with open(path_tmp, "w") as fh:
+                    json.dump(p, fh)
+                results = core.restore(hid, path_tmp, bool(p.get("force")))
+            finally:
+                hid.close()
+            return self._send(200, {"ok": all(r[2] for r in results),
+                                    "results": results})
         if path == "/api/monitor":
             if STATE["monitoring"]:
                 STATE["monitoring"] = False
@@ -260,6 +393,20 @@ font-size:12px;white-space:pre-wrap;color:#aab4c6;margin-top:12px}
 .row{display:flex;gap:9px;flex-wrap:wrap;align-items:center}
 .foot{margin-top:auto;padding-top:16px;color:var(--dim);font-size:11px;
 display:flex;justify-content:space-between}
+input{background:var(--card2);border:1px solid var(--line);border-radius:8px;
+color:var(--txt);padding:7px 10px;font:inherit;font-family:ui-monospace,monospace;
+font-size:12px}
+input:focus{outline:1px solid var(--accent)}
+input[type=checkbox]{width:16px;height:16px;accent-color:var(--accent)}
+.seg{display:inline-flex;background:var(--card2);border-radius:9px;overflow:hidden}
+.seg button{background:transparent;border-radius:0;padding:7px 13px;font-size:12px}
+.seg button.on{background:var(--accent);color:#0b0e14;font-weight:600}
+.ctl{display:grid;grid-template-columns:118px 1fr auto;gap:10px;align-items:center;
+padding:9px 0;border-top:1px solid var(--line)}
+.ctl:first-of-type{border-top:0}
+.ctl label{color:var(--dim);font-size:12px}
+.disabled{opacity:.45;pointer-events:none}
+.tiny{color:var(--dim);font-size:11px}
 .badge{font-family:ui-monospace,monospace;background:var(--card2);padding:3px 8px;
 border-radius:6px}
 @media(max-width:760px){.grid{grid-template-columns:1fr}}
@@ -296,6 +443,53 @@ border-radius:6px}
       </div>
       <div class="console" id="log">ready.</div>
     </div>
+  </div>
+</div>
+
+<div class="card" style="margin-top:16px">
+  <div class="row" style="justify-content:space-between;margin-bottom:4px">
+    <div class="lbl">Controls</div>
+    <div class="tiny" id="ctlnote"></div>
+  </div>
+  <div id="controls" class="disabled">
+    <div class="ctl">
+      <label>DPI stages</label>
+      <div class="row">
+        <input id="stages" size="26" placeholder="800,1600,3200">
+        <span class="tiny">active</span>
+        <input id="active" size="3" value="1">
+      </div>
+      <button class="primary" onclick="setDpi()">Apply</button>
+    </div>
+    <div class="ctl">
+      <label>Polling rate</label>
+      <div class="seg" id="pollseg">
+        <button onclick="setPoll(125)">125</button>
+        <button onclick="setPoll(250)">250</button>
+        <button onclick="setPoll(500)">500</button>
+        <button onclick="setPoll(1000)">1000</button>
+      </div>
+      <span class="tiny" id="pollnow">—</span>
+    </div>
+    <div class="ctl">
+      <label>Profile</label>
+      <div class="row">
+        <button onclick="backupCfg()">Backup</button>
+        <button onclick="document.getElementById('rfile').click()">Restore</button>
+        <input type="file" id="rfile" accept=".json" style="display:none" onchange="restoreCfg(this)">
+      </div>
+      <span class="tiny">raw blocks, JSON</span>
+    </div>
+  </div>
+  <div class="ctl" style="margin-top:6px">
+    <label>Raw write</label>
+    <div class="row">
+      <input id="wreport" size="4" placeholder="0x04">
+      <input id="whex" size="40" placeholder="04 34 01 ...">
+      <label class="tiny" style="display:flex;align-items:center;gap:6px">
+        <input type="checkbox" id="wforce"> force</label>
+    </div>
+    <button onclick="rawWrite()">Send</button>
   </div>
 </div>
 
@@ -360,7 +554,69 @@ async function poll(){
   }catch(e){ monTimer=setTimeout(poll,1500); }
 }
 scan(); setInterval(scan, 5000);
+loadConfig();
 if(location.hash === '#read') readCfg();
+
+/* ---- controls ---- */
+function markPoll(hz){
+  document.querySelectorAll('#pollseg button').forEach(
+    b => b.classList.toggle('on', b.textContent === String(hz)));
+}
+async function loadConfig(){
+  try{
+    const c = await (await fetch('/api/config')).json();
+    const known = !!c.layout;
+    $('controls').className = known ? '' : 'disabled';
+    $('ctlnote').textContent = known
+      ? 'layout ' + c.layout
+      : 'writes disabled — no verified layout for model 0x' +
+        (c.model!=null ? c.model.toString(16).padStart(2,'0') : '??');
+    if(c.stages && c.stages.length){
+      $('stages').value = c.stages.join(',');
+      if(c.active) $('active').value = c.active;
+    }
+    if(c.polling){ $('pollnow').textContent = c.polling + ' Hz'; markPoll(c.polling); }
+  }catch(e){ log('config error: ' + e); }
+}
+async function post(url, obj){
+  return await (await fetch(url, {method:'POST', body: JSON.stringify(obj||{})})).json();
+}
+async function setDpi(){
+  log('applying DPI…', true);
+  const r = await post('/api/dpi', {stages: $('stages').value, active: +$('active').value});
+  if(!r.ok){ log('FAILED: ' + (r.error||'no ack'), true); return; }
+  log('ack  ' + r.block, true);
+  if(r.readback) log('readback  ' + r.readback.map(x=>x[0]+':'+x[1]).join(', '));
+  loadConfig();
+}
+async function setPoll(hz){
+  log('setting ' + hz + ' Hz…', true);
+  const r = await post('/api/polling', {hz});
+  if(!r.ok){ log('FAILED: ' + (r.error||'no ack'), true); return; }
+  log('ack  ' + r.block + '\nreadback  ~' + r.readback + ' Hz', true);
+  markPoll(r.readback); $('pollnow').textContent = r.readback + ' Hz';
+}
+function backupCfg(){ window.location = '/api/backup'; }
+async function restoreCfg(inp){
+  const f = inp.files[0]; if(!f) return;
+  try{
+    const j = JSON.parse(await f.text());
+    j.force = true;
+    log('restoring ' + f.name + '…', true);
+    const r = await post('/api/restore', j);
+    log((r.ok ? 'restored ' : 'partial: ') +
+        (r.results||[]).map(x=>x[0]+' '+x[1]+' '+(x[2]?'acked':'NO ACK')).join('\n'), true);
+  }catch(e){ log('restore failed: ' + e, true); }
+  inp.value = '';
+}
+async function rawWrite(){
+  const hex = $('whex').value.trim();
+  if(!hex){ log('nothing to send', true); return; }
+  log('raw write ' + hex + '…', true);
+  const r = await post('/api/write', {report: $('wreport').value.trim() || null,
+    hex, force: $('wforce').checked});
+  log(r.ok ? 'acked  ' + r.sent : 'FAILED: ' + (r.error||'no ack'), true);
+}
 </script></body></html>
 """
 

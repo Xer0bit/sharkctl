@@ -11,6 +11,8 @@ sharkui            # browser UI -> http://127.0.0.1:8765
 
 The vendor's configurator (`AttackShark.exe`) is Windows-only. The mouse already works as a mouse on Linux and macOS — the kernel HID driver handles that. What's missing is the *configuration* channel, and that is what this project speaks. Settings are stored in the mouse's flash, so nothing has to keep running afterwards.
 
+**Controls:** DPI stages (per-stage colour where the firmware supports it), polling rate, profile backup/restore, and a raw block editor for anything not yet decoded. Every write is checksummed, acked by the device, and read back.
+
 ---
 
 ## Status — read this before installing
@@ -71,6 +73,12 @@ sharkctl info                  # model id, battery, charging state, layout
 sharkctl battery               # one line, scriptable
 sharkctl monitor               # live decoded events
 sharkctl read                  # attempt every handshake, dump raw block bytes
+sharkctl dpi --stages 800,1600,3200 --active 2      # write DPI stages
+sharkctl dpi --stages 400,1200 --colors '#ff0000,#00ff00'
+sharkctl polling 1000          # 125 / 250 / 500 / 1000 Hz
+sharkctl backup ~/mouse.json   # dump every readable block
+sharkctl restore ~/mouse.json  # write them back
+sharkctl write --hex "04 34 01 ..." --force         # raw block, your bytes
 sharkctl diagnose              # devices, backends, interface table, attempt log
 sharkctl udev                  # print the Linux udev rule
 sharkctl web --port 9000       # browser UI, custom port
@@ -78,6 +86,20 @@ sharkctl selftest              # simulator smoke test
 ```
 
 `-d NODE` picks a device, `-w SECS` sets the listen window. Exit codes: `0` ok, `1` error, `2` no device — so scripts can branch on capability instead of guessing.
+
+### Writes are acknowledged, not assumed
+
+Every control writes a checksummed block, then **waits for the mouse's own ack** (input event `0x50`, `v0 == 0`) and re-reads the block to show what landed:
+
+```console
+$ sharkctl dpi --stages 400,1200,2600,4800 --active 3
+layout   : x11   model 0x55
+block    : 04 38 01 00 00 0f 00 00 09 1c 3d 71 ...
+ack      : yes   events seen: 1
+readback : 1:400, 2:1200, 3:2600, 4:4800
+```
+
+No ack means no claim of success — the command exits `1` and says `NO ACK (not applied)`. `backup`/`restore` round-trip raw bytes, so they work even on a model whose layout nobody has decoded: restore writes back exactly what the device gave you.
 
 ## How it works
 

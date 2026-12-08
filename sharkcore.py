@@ -344,29 +344,47 @@ class SimBackend:
     """Fake but faithful-enough device, so the UI works with no hardware."""
 
     def __init__(self, dev=None):
-        self.model = 0x10
+        self.model = int(os.environ.get("SHARK_SIM_MODEL", "0x10"), 0)
         self.battery = 87
         self.charging = False
         self.polling = 1000
         self.stages = [800, 1600, 2400, 3200, 6400]
         self.active = 2
+        self._acks = []
         self._t0 = time.time()
+        self._store = os.path.join(os.environ.get("TMPDIR", "/tmp"), "shark_sim_state.json")
+        try:
+            import json
+            with open(self._store) as fh:
+                s = json.load(fh)
+            if s.get("model") == self.model:
+                self.polling = s.get("polling", self.polling)
+                self.stages = s.get("stages", self.stages)
+                self.active = s.get("active", self.active)
+        except Exception:
+            pass
+
+    def _save(self):
+        try:
+            import json
+            with open(self._store, "w") as fh:
+                json.dump({"model": self.model, "polling": self.polling,
+                           "stages": self.stages, "active": self.active}, fh)
+        except Exception:
+            pass
 
     def get_feature(self, rid, size):
+        # encode with the real encoders so the simulator round-trips exactly the
+        # way the hardware's layout would - decoding then agrees with writing
+        layout = MODEL_LAYOUT.get(self.model, "x3")
+        if rid == 0x04:
+            block = (encode_dpi_x11(self.stages, self.active) if layout == "x11"
+                     else encode_dpi_x3(self.stages, self.active))
+            return bytes(block[:size]).ljust(size, b"\0")
         data = bytearray(size)
         data[0] = rid
         if rid == 0x06:
             data[3] = POLL_CODES_INV[self.polling]
-        elif rid == 0x04:
-            for i, dpi in enumerate(self.stages[:7]):
-                raw = dpi // 50 - 1
-                data[8 + i] = raw & 0xFF
-                data[16 + i] = (raw >> 8) & 0xFF
-            data[24] = self.active
-            cols = [(255, 0, 0), (0, 255, 0), (0, 128, 255), (255, 255, 0),
-                    (0, 255, 255)]
-            for i, (r, g, b) in enumerate(cols):
-                data[25 + i * 3:28 + i * 3] = bytes((r, g, b))
         elif rid == 0x0B:
             data[1:4] = bytes((0x01, 0x12, 0x00))
         elif rid == 0xA0:
@@ -376,14 +394,28 @@ class SimBackend:
     def set_feature(self, data):
         if data[0] == 0xA0:
             return bytes(data)
+        layout = MODEL_LAYOUT.get(self.model, "x3")
         if data[0] == 0x06 and len(data) > 3:
             self.polling = POLL_CODES.get(data[3], self.polling)
+        elif data[0] == 0x04:
+            got = dpi_from_block(data, layout)
+            if got:
+                self.stages = [d for _s, d in got]
+            if len(data) > 24 and data[24]:
+                self.active = data[24]
+        self._save()
+        # every applied write is acked the way real hardware does it
+        self._acks.append({"model": self.model, "evt": 0x50, "v0": 0,
+                           "v1": data[0], "raw": bytes([3, self.model, 0x50, 0, data[0]])})
         return bytes(data)
 
     def events(self, seconds):
         end = time.time() + seconds
         while time.time() < end:
-            time.sleep(0.5)
+            if self._acks:
+                yield self._acks.pop(0)
+                continue
+            time.sleep(0.4)
             yield {"model": self.model, "evt": 0x40,
                    "v0": 3 if self.charging else 1, "v1": self.battery,
                    "raw": bytes([3, self.model, 0x40, 1, self.battery])}
@@ -545,19 +577,25 @@ def model_snapshot(hid, seconds=6):
 
 
 def dpi_from_block(block, layout):
+    """Decode stages. Bounds-checked: a short or truncated read must not raise."""
     out = []
+    n = len(block)
+
+    def at(i):
+        return block[i] if i < n else 0
+
     if layout == "x3":
         for i in range(7):
-            low, high = block[8 + i], block[16 + i]
+            low, high = at(8 + i), at(16 + i)
             if low == 0 and high == 0:
                 continue
             out.append((i + 1, ((low | (high << 8)) + 1) * 50))
     elif layout == "x11":
         for i in range(8):
-            c, f = block[8 + i], block[16 + i]
+            c, f = at(8 + i), at(16 + i)
             if c == 0:
                 continue
-            high_bit = (block[6] >> i) & 1
+            high_bit = (at(6) >> i) & 1
             dpi = round(c * 42.55 * (2 ** (f + high_bit)))
             out.append((i + 1, int(round(dpi / 50) * 50)))
     return out
@@ -568,3 +606,135 @@ def describe(dev):
     if dev["backend"] == "sim":
         return "simulated device (SHARK_SIM=1)"
     return f"{dev['node']} · {dev['name']} · pid 0x{dev['pid']:04x}"
+
+
+# ----------------------------------------------------------------- writes
+def wire_checksum(buf, end):
+    """Big-endian 16-bit sum of bytes[3:end] - the checksum the mouse expects."""
+    s = sum(buf[3:end]) & 0xFFFF
+    return s >> 8, s & 0xFF
+
+
+def encode_dpi_x3(stages, active=1, colors=None):
+    """52-byte report 0x04 for the X3/X6 layout. dpi = (u16 + 1) * 50."""
+    buf = bytearray(52)
+    buf[0], buf[1], buf[2] = 0x04, 52, 0x01
+    mask = 0
+    for i, dpi in enumerate(stages[:7]):
+        raw = max(0, min(0xFFFF, int(dpi) // 50 - 1))
+        buf[8 + i] = raw & 0xFF
+        buf[16 + i] = (raw >> 8) & 0xFF
+        mask |= 1 << i
+    buf[5] = mask
+    buf[24] = max(1, min(8, int(active)))
+    cols = colors or [(255, 0, 0), (0, 255, 0), (0, 128, 255), (255, 255, 0),
+                      (0, 255, 255), (255, 64, 0), (255, 255, 255)]
+    for i, c in enumerate(cols[:8]):
+        r, g, b = _rgb(c)
+        buf[25 + i * 3:28 + i * 3] = bytes((r, g, b))
+    hi, lo = wire_checksum(buf, 50)
+    buf[50], buf[51] = hi, lo
+    return bytes(buf)
+
+
+def _rgb(c):
+    if isinstance(c, str):
+        c = c.lstrip("#")
+        return int(c[0:2], 16), int(c[2:4], 16), int(c[4:6], 16)
+    return tuple(c)[:3]
+
+
+def encode_dpi_x11(stages, active=1):
+    """56-byte report 0x04 for the X11 family (slider n, code = round(50n/42.55))."""
+    buf = bytearray(56)
+    buf[0], buf[1], buf[2] = 0x04, 56, 0x01
+    mask, high = 0, 0
+    for i, dpi in enumerate(stages[:8]):
+        n = int(dpi) // 50 if int(dpi) <= 10000 else 100 + int(dpi) // 100
+        c = min(255, max(1, round(n * 50 / 42.55)))
+        f = 1 if n > 200 else 0
+        buf[8 + i] = c
+        buf[16 + i] = f
+        if n >= 221:
+            high |= 1 << i
+        mask |= 1 << i
+    buf[5], buf[6], buf[7] = mask, high, high
+    buf[24] = max(1, min(8, int(active)))
+    buf[49] = 0x02
+    hi, lo = wire_checksum(buf, 50)
+    buf[50], buf[51] = hi, lo
+    return bytes(buf)
+
+
+def encode_polling(hz):
+    """9-byte report 0x06: code at [3], complement at [4]."""
+    code = POLL_CODES_INV.get(int(hz))
+    if code is None:
+        raise RuntimeError(f"unsupported polling rate {hz}; pick one of "
+                           f"{sorted(POLL_CODES_INV)} Hz")
+    buf = bytearray(9)
+    buf[0], buf[1], buf[2] = 0x06, 9, 0x01
+    buf[3] = code
+    buf[4] = (~code) & 0xFF
+    return bytes(buf)
+
+
+def write_block(hid, block, wait=2.5):
+    """Send a config block and wait for the mouse's ack (event 0x50, v0 == 0).
+
+    Returns (acked: bool, seen: list of event dicts). A write that is not acked
+    is NOT reported as success - the mouse tells us, we just listen.
+    """
+    hid.set_feature(block)
+    seen = []
+    for ev in hid.events(wait):
+        seen.append(ev)
+        if ev["evt"] == 0x50 and ev["v0"] == 0:
+            return True, seen
+    return False, seen
+
+
+def write_dpi(hid, layout, stages, active=1, colors=None):
+    if layout == "x3":
+        block = encode_dpi_x3(stages, active, colors)
+    elif layout == "x11":
+        block = encode_dpi_x11(stages, active)
+    else:
+        raise RuntimeError(f"no DPI encoder for layout {layout!r}")
+    acked, seen = write_block(hid, block)
+    return acked, block, seen
+
+
+def write_polling(hid, hz):
+    block = encode_polling(hz)
+    acked, seen = write_block(hid, block)
+    return acked, block, seen
+
+
+def backup(hid, path):
+    """Dump every readable block to JSON so it can be restored later."""
+    import json
+    out = {"tool": "sharkctl", "when": time.strftime("%Y-%m-%dT%H:%M:%S"), "blocks": {}}
+    for rid, size, name in ((0x0B, 8, "info"), (0x06, 9, "polling"),
+                            (0x05, 13, "lighting"), (0x04, 56, "dpi")):
+        data, strat, _log = read_block(hid, rid, size)
+        if data:
+            out["blocks"][f"0x{rid:02x}"] = {"name": name, "hex": data.hex(),
+                                             "strategy": strat}
+    with open(path, "w") as fh:
+        json.dump(out, fh, indent=2)
+    return out
+
+
+def restore(hid, path, force=False):
+    """Write dumped blocks back. Round-trips raw bytes: no layout knowledge needed."""
+    import json
+    with open(path) as fh:
+        data = json.load(fh)
+    results = []
+    for rid_hex, item in data.get("blocks", {}).items():
+        block = bytes.fromhex(item["hex"])
+        acked, seen = write_block(hid, block)
+        results.append((rid_hex, item.get("name", ""), acked, len(seen)))
+    return results
+

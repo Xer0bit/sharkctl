@@ -44,7 +44,7 @@ cd sharkctl
 The installer copies the modules to `~/.local/bin`, creates the `sharkctl` / `sharkui` commands, and on Linux installs a udev rule so the device is reachable without root:
 
 ```bash
-sudo sh install.sh          # once, for the udev rule only
+sudo sh install.sh          # once, for the udev rule only — Linux; skip on macOS
 ```
 
 Verify without any hardware:
@@ -133,11 +133,43 @@ learned   : saved to ~/.config/sharkctl/models.json
 If nothing validates, the tool stays **read-only** and says so. A wrong DPI block
 overwrites every stage at once — proving the layout matters more than guessing it.
 
-### macOS
+## Run it on macOS
 
-See **[docs/MACOS.md](docs/MACOS.md)** for the full guide: Python setup, the
-**Input Monitoring** permission that will otherwise make the device invisible,
-optional `hidapi` for live events, and an macOS-specific troubleshooting table.
+Same code, different transport — IOKit instead of Linux `hidraw`. Nothing needs
+installing beyond Python; no Tk, no kernel extension, no daemon.
+Full guide and troubleshooting: **[docs/MACOS.md](docs/MACOS.md)**.
+
+```bash
+git clone https://github.com/Xer0bit/sharkctl.git
+cd sharkctl
+./install.sh
+echo 'export PATH="$HOME/.local/bin:$PATH"' >> ~/.zshrc && source ~/.zshrc
+```
+
+Then the one step that decides whether it works at all:
+
+> **System Settings → Privacy & Security → Input Monitoring** → add your terminal
+> **and** `/usr/bin/python3` → **quit and reopen the terminal**.
+> The permission is read at process start, so a granted-but-unrestarted terminal,
+> or a stale entry left behind by a Python upgrade, both look exactly like
+> "no device found".
+
+```bash
+sharkctl selftest     # runs with no hardware at all
+sharkctl identify     # finds the mouse and works out its layout
+sharkui               # → http://127.0.0.1:8765
+```
+
+Optional but better: `python3 -m pip install hidapi` — IOKit covers feature
+reports, but live *input* heartbeats (battery, DPI-stage changes) need it.
+
+| | Linux | macOS |
+|---|---|---|
+| Transport | `/dev/hidraw*` + `HIDIOCGFEATURE` ioctls | IOKit `IOHIDManager` (ctypes) or hidapi |
+| Permission | udev rule, `TAG+="uaccess"` | Input Monitoring, per app |
+| Root needed | no | no |
+| Autostart | `systemctl --user enable sharkui` | Login Item, or `sharkui-run` |
+| Live input events | always | needs `hidapi` |
 
 ## How it works
 

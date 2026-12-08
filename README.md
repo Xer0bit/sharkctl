@@ -271,6 +271,7 @@ All four sit behind one API, so the CLI and UI never branch on platform.
 | Battery shows 1–10 % and nothing configures | several firmwares refuse config while nearly flat — charge fully first |
 | `no device` on macOS | Input Monitoring permission |
 | `EPIPE` on the first write, then success | normal: usbhid closes the control pipe after a failed transfer; the tool reopens and retries |
+| `sharkui did not answer on http://127.0.0.1:8765/` | the launcher prints the log path; it tries 8765 → 8766 → 8767. Run `python3 ~/.local/bin/sharkweb.py --no-browser --port 8765` in the foreground for the real error. On macOS this was `setsid`, which does not exist there — fixed in 1.1.0 |
 | `read` seems to hang | a failed control transfer blocks ~5 s in the kernel; the probe is time-boxed to 12 s per block by design |
 
 Run `sharkctl diagnose` first — it prints the interface table, the selected node, heartbeat count and every handshake attempt with its reason.

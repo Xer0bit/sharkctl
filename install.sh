@@ -29,7 +29,7 @@ echo "install  : $PREFIX"
 
 mkdir -p "$PREFIX"
 
-for f in sharkcore.py sharkctl.py sharkweb.py ui.html models.json; do
+for f in sharkcore.py sharkctl.py sharkweb.py ui.html models.json VERSION; do
     install -m 644 "$SRC/$f" "$PREFIX/$f"
 done
 install -m 755 "$SRC/sharkctl.py" "$PREFIX/sharkctl.py"

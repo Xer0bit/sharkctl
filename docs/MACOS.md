@@ -98,7 +98,13 @@ EOF
 ```bash
 sharkui            # serves http://127.0.0.1:8765 and opens it
 sharkui --no-browser
+sharkui-run        # start it in the background if needed, then open the tab
 ```
+
+`sharkui-run` is the launcher: it reuses a server that is already up, otherwise
+starts one detached (`nohup` — macOS has no `setsid`), waits for `/api/ping`, and
+falls back to port **8766** or **8767** if 8765 is taken by something that does not
+answer. If it cannot find any port it prints the log rather than failing silently.
 It stays in the foreground; stop it with <kbd>Ctrl</kbd><kbd>C</kbd>. For a menu-free
 quick launch use `sharkui-run`, which starts the server in the background if it
 isn't already up and then opens the tab.
@@ -164,8 +170,36 @@ Monitor tab get real-time events. Without it, battery and configuration still wo
 | `layout unknown`, blocks silent | device refuses config; charge to 100 % and re-run `sharkctl identify` |
 | Battery shows 1–10 % | charge first — several firmwares refuse configuration when nearly flat |
 | `sharkui` opens but the page is blank | the server printed an error; run `sharkui --no-browser` in a terminal and read it |
+| `sharkui did not answer on http://127.0.0.1:8765/` | read the log it prints (`$TMPDIR/sharkui.log`). The launcher tries 8765 → 8766 → 8767, so check which port actually answers. Run `python3 ~/.local/bin/sharkweb.py --no-browser --port 8765` in the foreground to see the real error |
+| `setsid: command not found` | you are running a launcher older than v1.1 — macOS has no `setsid`. `cd sharkctl && git pull && ./install.sh` |
 | pip install fails on arm64 | your `python3` and the wheel architectures differ — use one interpreter for both |
 | Port 8765 busy | `sharkui --port 8800` |
+
+### Start the UI at login (LaunchAgent)
+
+```bash
+mkdir -p ~/Library/LaunchAgents
+cat > ~/Library/LaunchAgents/dev.sharkctl.sharkui.plist <<'EOF'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN"
+  "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0"><dict>
+  <key>Label</key><string>dev.sharkctl.sharkui</string>
+  <key>ProgramArguments</key>
+  <array>
+    <string>/usr/bin/env</string><string>python3</string>
+    <string>REPLACE_WITH_HOME/.local/bin/sharkweb.py</string>
+    <string>--no-browser</string><string>--port</string><string>8765</string>
+  </array>
+  <key>RunAtLoad</key><true/>
+  <key>KeepAlive</key><true/>
+  <key>StandardErrorPath</key><string>/tmp/sharkui.log</string>
+</dict></plist>
+EOF
+launchctl load ~/Library/LaunchAgents/dev.sharkctl.sharkui.plist
+```
+Replace `REPLACE_WITH_HOME` with your home path (`echo $HOME`). Remove with
+`launchctl unload …` and delete the file.
 
 ## 9. Remove it
 
@@ -181,7 +215,7 @@ rm -rf ~/.local/bin/shark* ~/.config/sharkctl
 | Transport | `/dev/hidraw*` + `HIDIOCGFEATURE` ioctls | IOKit `IOHIDManager` (ctypes) or hidapi |
 | Permission | udev rule, `TAG+="uaccess"` | Input Monitoring in System Settings |
 | Root needed | no | no (permission is per-app, not per-user) |
-| Autostart | systemd user unit (`sharkui.service`) | launch it manually, or add a Login Item |
+| Autostart | systemd user unit (`sharkui.service`) | Login Item, or the LaunchAgent below |
 | Live input events | always | needs `hidapi` |
 
 Everything above the transport — protocol, checksums, detection, the UI — is the
